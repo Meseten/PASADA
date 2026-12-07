@@ -3,16 +3,22 @@
 *Current version: 0.82.14 (November 20, 2026). The version record and the
 software counts are listed in `CURRENT_STATE.md` in the repository root.*
 
-Installers are produced **on the Windows build machine** — the document
-pipeline needs Microsoft Word, so they cannot be built on the Linux dev
-machine (see README → "Packaging and deployment readiness"). There are two
-ways to get a release out:
+A release ships **two signed platforms**: Windows (NSIS installer, plus MSI)
+and Linux (AppImage, plus the `.AppImage.tar.gz` updater bundle). The Word
+document pipeline only works on Windows, so nothing on the Linux machine is
+exercised by the Linux job beyond packaging; that is fine because both jobs
+ship the same signed Python sidecar built by the same spec.
 
-1. **CI (Windows-only):** push to `main`. `release.yml` bumps the patch
-   version, stamps it, builds the signed Windows installer, and publishes the
-   GitHub Release with `latest.json`. This is the routine path.
+There are two ways to get a release out:
+
+1. **CI (both platforms):** push to `main`. `release.yml` runs five jobs:
+   `verify` (lint, typecheck, vitest, next build, pytest, Playwright, and the
+   version guard), `prepare` (bump, stamp all four version fields, tag),
+   `release-windows` (signed NSIS/MSI), `release-linux` (signed AppImage and
+   AppImage updater bundle), and `publish` (one `latest.json` covering both
+   platforms, then the GitHub Release). This is the routine path.
 2. **By hand:** when CI is unavailable or you need a specific build, the steps
-   below are exactly what CI runs, in the same order, on the Windows machine.
+   below are what CI runs, in the same order.
 
 Either way the in-app updater reads the same endpoint, so the manual path must
 produce byte-identical artifacts to CI's.
@@ -22,6 +28,18 @@ That endpoint is
 release is not finished until that file is attached to a GitHub Release. If it
 is missing or its `version` is not greater than the installed app's, every
 office machine's *Check for Updates* silently reports "up to date".
+
+`latest.json` carries a signed entry for **each** platform:
+
+| Key | File | Built by |
+|-----|------|----------|
+| `windows-x86_64` | `PASADA_<ver>_x64-setup.exe` (or the `.msi`) | `release-windows` |
+| `linux-x86_64` | `PASADA_<ver>_amd64.AppImage.tar.gz` | `release-linux` |
+
+The `publish` job calls `frontend/scripts/build-latest-json.mjs` with
+`--require windows-x86_64 --require linux-x86_64`, so a release cannot go out
+with one platform silently missing. That mistake is invisible in the UI: the
+other OS just says "up to date" forever.
 
 ## 1. Bump the version
 
@@ -38,7 +56,8 @@ MAJOR for breaking changes):
 
 The installer filename, the About page, and the update manifest all read these
 values; a mismatch makes the updater consider the new build "already
-installed".
+installed". `npm run check:versions` (CI: the `verify` job and again after
+stamping) fails when the four disagree.
 
 ## 2. Build the Python sidecar (ONEDIR folder)
 
@@ -87,47 +106,61 @@ Output lands in `frontend/src-tauri/target/release/bundle/`:
   installer; there is no `.zip`).
 - `msi/PASADA_<ver>_x64_en-US.msi` (+ `.sig`) — alternative installer.
 
+On Linux the same command with the AppImage target produces the other half:
+
+```bash
+cd frontend
+export TAURI_SIGNING_PRIVATE_KEY=<key file contents>
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=<passphrase>
+npm run tauri build -- --bundles appimage
+# or, on a machine where Tauri's own final packaging step needs a hand:
+bash scripts/build-linux-appimage.sh
+```
+
+Output in `frontend/src-tauri/target/release/bundle/appimage/`:
+
+- `PASADA_<ver>_amd64.AppImage` (+ `.sig`) — what a person downloads.
+- `PASADA_<ver>_amd64.AppImage.tar.gz` (+ `.sig`): what the updater
+  downloads and swaps in. Tauri writes both when its bundling step completes
+  (`createUpdaterArtifacts: true`). On this machine bundling stops earlier at
+  linuxdeploy (see `docs/TESTING_ON_LINUX.md`), so the same two operations are
+  run on the finished AppImage:
+
+  ```bash
+  cd frontend/src-tauri/target/release/bundle/appimage
+  tar czf PASADA_<ver>_amd64.AppImage.tar.gz PASADA_<ver>_amd64.AppImage
+  npx tauri signer sign -f <key file> -p <passphrase> \
+    PASADA_<ver>_amd64.AppImage.tar.gz
+  ```
+
+  The tarball must hold the AppImage under its plain file name, which the
+  command above does, or the swap after download has nothing to install.
+
+The sidecar folder must be copied into `frontend/src-tauri/backend/` before
+either build, exactly as step 2 does, or the previous engine ships inside the
+new installer.
+
 ## 4. Generate `latest.json`
 
-Collect the signed assets and build the manifest (run from the repo root):
+Collect every signed asset from both platforms into one folder and let the
+shared script build the manifest. CI uses this exact command, so a manual
+release cannot drift from CI's.
 
 ```bash
 mkdir -p release-assets
-cp frontend/src-tauri/target/release/bundle/nsis/*.exe* release-assets/
-cp frontend/src-tauri/target/release/bundle/msi/*.msi*   release-assets/
+cp frontend/src-tauri/target/release/bundle/nsis/*.exe*     release-assets/
+cp frontend/src-tauri/target/release/bundle/msi/*.msi*      release-assets/
+cp frontend/src-tauri/target/release/bundle/appimage/*.AppImage* release-assets/
 
-VERSION=<the version you stamped in step 1> python - <<'PY'
-import json, os, glob, datetime
-
-version = os.environ["VERSION"]
-assets = {}
-for pattern in ("release-assets/*x64-setup.exe", "release-assets/*.msi"):
-    for path in glob.glob(pattern):
-        name = os.path.basename(path)
-        if os.path.exists(path + ".sig"):
-            assets[name] = {
-                "signature": open(path + ".sig").read().strip(),
-                "url": f"https://github.com/Meseten/PASADA/releases/download/v{version}/{name}",
-            }
-
-if not assets:
-    raise SystemExit("No signed updater artifacts: need x64-setup.exe + .sig (or .msi + .sig).")
-
-setup = next((a for n, a in sorted(assets.items()) if n.endswith("x64-setup.exe")), None) \
-        or list(assets.values())[0]
-
-json.dump({
-    "version": version,
-    "notes": f"PASADA v{version}",
-    "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    "platforms": {"windows-x86_64": setup},
-}, open("release-assets/latest.json", "w"), indent=2)
-print(open("release-assets/latest.json").read())
-PY
+VERSION=<the version stamped in step 1> \
+  node frontend/scripts/build-latest-json.mjs release-assets "$VERSION" \
+    --require windows-x86_64 --require linux-x86_64
 ```
 
-The download URLs must match the release tag **exactly** (`v<version>`), or
-the updater 404s on every office machine.
+The script refuses to write a manifest that names a missing file, a file with
+no `.sig`, or an empty signature, and prints the result so the URLs can be
+checked. The download URLs must match the release tag **exactly**
+(`v<version>`), or the updater 404s on every office machine.
 
 ## 5. Publish the GitHub Release
 
@@ -149,9 +182,15 @@ that happens, delete the release and recreate it.
 1. The release page shows the installers, signatures, and `latest.json`.
 2. On a machine with the **previous** version installed: Settings → General →
    App Updates → *Check for Updates* finds, downloads, verifies, and restarts
-   into the new version.
+   into the new version. Do this on **both** operating systems you released
+   for; a manifest entry that exists but is not installable looks identical to
+   a working update until the button is pressed.
 3. Data survives: the SQLite database lives in the platform data dir, outside
    the install directory, so the update never touches records.
+4. Linux: the downloaded `AppImage.tar.gz` replaces the running AppImage and
+   PASADA restarts. If the office runs the AppImage from a read-only location
+   (a mounted share), the updater fails with a signature or write error; that
+   is the one case to install by hand from the release page.
 
 ## Version numbering
 

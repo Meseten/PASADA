@@ -111,7 +111,8 @@ def test_get_route_data_defaults_to_unset():
     response = client.get("/route_data/NO_SUCH_ROUTE_XYZ", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 200
     body = response.json()
-    assert body == {"exists": False, "population": None, "road_length_km": None}
+    assert body == {"exists": False, "daily_boardings": None,
+                    "population": None, "road_length_km": None}
 
 def test_get_route_data_roundtrip():
     # Save via POST, read back via GET: exactly what the dashboard's
@@ -119,7 +120,7 @@ def test_get_route_data_roundtrip():
     token = get_auth_token()
     post = client.post(
         "/route_data/RT_ROUNDTRIP",
-        json={"population": 7321, "road_length_km": 4.2},
+        json={"daily_boardings": 1800, "population": 7321, "road_length_km": 4.2},
         headers={"Authorization": f"Bearer {token}"},
     )
     assert post.status_code == 200
@@ -127,8 +128,26 @@ def test_get_route_data_roundtrip():
     assert got.status_code == 200
     body = got.json()
     assert body["exists"] is True
+    assert body["daily_boardings"] == 1800
     assert body["population"] == 7321
     assert body["road_length_km"] == 4.2
+
+
+def test_boardings_save_leaves_census_figures_alone():
+    # The dashboard now sends only the boarding count. Saving it must not wipe
+    # the population and road length already on record.
+    token = get_auth_token()
+    client.post("/route_data/RT_KEEP_CENSUS",
+                json={"daily_boardings": 900, "population": 4000, "road_length_km": 3.0},
+                headers={"Authorization": f"Bearer {token}"})
+    client.post("/route_data/RT_KEEP_CENSUS",
+                json={"daily_boardings": 1200},
+                headers={"Authorization": f"Bearer {token}"})
+    body = client.get("/route_data/RT_KEEP_CENSUS",
+                      headers={"Authorization": f"Bearer {token}"}).json()
+    assert body["daily_boardings"] == 1200
+    assert body["population"] == 4000
+    assert body["road_length_km"] == 3.0
 
 def test_get_route_data_requires_auth():
     response = client.get("/route_data/BATODA")

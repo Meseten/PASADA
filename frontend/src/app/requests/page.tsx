@@ -1,9 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { API_URL, fetchWithAuth } from "@/lib/api";
+import { API_URL } from "@/lib/api";
+import { loadJson } from "@/lib/load";
 import { Button } from "@/components/ui/button";
-import { Loader2, RefreshCw, ClipboardList, CheckCircle2, XCircle, Clock } from "lucide-react";
+import { RefreshCw, ClipboardList, CheckCircle2, XCircle, Clock } from "lucide-react";
+import { CardListSkeleton } from "@/components/ui/page-skeleton";
 
 type Ticket = {
   id: string;
@@ -46,25 +48,30 @@ export default function MyRequestsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  const MINE = `${API_URL}/admin/tickets?status_filter=all&mine=true`;
+
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
-    try {
-      const res = await fetchWithAuth(`${API_URL}/admin/tickets?status_filter=all&mine=true`);
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        setError(body.detail || "Could not load your requests.");
-        return;
-      }
-      setTickets(await res.json());
-    } catch {
-      setError("Network error. The PASADA service did not answer.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    const result = await loadJson<Ticket[]>(MINE);
+    if (result.kind === "ok") setTickets(result.data);
+    else if (result.kind === "refused") setError(result.detail || "Could not load your requests.");
+    else setError("Network error. The PASADA service did not answer.");
+    setLoading(false);
+  }, [MINE]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    let cancelled = false;
+    loadJson<Ticket[]>(MINE)
+      .then(result => {
+        if (cancelled) return;
+        if (result.kind === "ok") setTickets(result.data);
+        else if (result.kind === "refused") setError(result.detail || "Could not load your requests.");
+        else setError("Network error. The PASADA service did not answer.");
+      })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [MINE]);
 
   const pending = tickets.filter(t => t.status === "pending").length;
 
@@ -86,16 +93,14 @@ export default function MyRequestsPage() {
       </header>
 
       {loading ? (
-        <div className="flex items-center gap-2 text-sm font-bold text-muted-foreground p-6">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading your requests…
-        </div>
+        <CardListSkeleton cards={4} />
       ) : error ? (
         <div className="p-6 border border-red-200 bg-red-50 dark:bg-red-950/30 dark:border-red-900 rounded-xl text-sm font-bold text-red-700 dark:text-red-300">
           {error}
         </div>
       ) : tickets.length === 0 ? (
         <div className="p-8 border border-border rounded-xl bg-card text-sm font-medium text-muted-foreground">
-          You have not filed any requests yet. Restore asks are filed from a record's History dialog
+          You have not filed any requests yet. Restore asks are filed from a record&apos;s History dialog
           or from a delete row on the Activity Logs page.
         </div>
       ) : (

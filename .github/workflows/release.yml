@@ -4,14 +4,19 @@ name: Release PASADA
 #
 #   git push origin main    # that's all — every push to main becomes a release
 #
-# The version lives in .github/version.txt (source of truth, currently 0.82.7).
-# A push of main releases PATCH+1 (0.82.7 → 0.82.8); a pushed tag v* releases that tag verbatim.
-# On each push to main the workflow bumps its PATCH number, writes the new
-# version into tauri.conf.json + Cargo.toml + APP_VERSION (settings page),
-# commits the bump with [skip ci] so it never re-triggers, tags v<version>,
-# builds the signed installer, and publishes the GitHub Release the updater
-# reads. Pushing a v* tag manually also works: it builds exactly that version
-# without bumping.
+# The version lives in .github/version.txt (source of truth, currently 0.82.14).
+# A push of main releases PATCH+1 (0.82.14 → 0.82.15); a pushed tag v* releases that tag verbatim.
+#
+# Shape of a release:
+#   verify        the same lint/typecheck/tests a developer runs locally
+#   prepare       bump + stamp + tag, so every build ships the same version
+#   windows       signed NSIS/MSI installers + .sig
+#   linux         signed AppImage + .AppImage.tar.gz updater bundle + .sig
+#   publish       one latest.json covering BOTH platforms, then the GitHub Release
+#
+# latest.json is built by frontend/scripts/build-latest-json.mjs and requires
+# BOTH platforms, so an update can never be published for one OS only while
+# every other office computer is told it is already current.
 
 on:
   push:
@@ -25,11 +30,73 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    runs-on: windows-latest
-
+  # GATE: nothing is built, signed or published until the same checks a
+  # developer runs locally are green, and until the four version fields agree.
+  verify:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Version files agree
+        run: node frontend/scripts/check-versions.mjs
+
+      - name: Frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Lint
+        working-directory: frontend
+        run: npx eslint src
+
+      - name: Typecheck
+        working-directory: frontend
+        run: npx tsc --noEmit
+
+      - name: Unit tests (vitest)
+        working-directory: frontend
+        run: npx vitest run
+
+      - name: Production build
+        working-directory: frontend
+        run: npm run build
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Backend dependencies
+        working-directory: backend
+        run: pip install -r requirements.txt
+
+      - name: Backend tests (pytest)
+        working-directory: backend
+        run: python -m pytest -q
+
+      - name: Office flows in Chromium
+        working-directory: frontend
+        run: |
+          npx playwright install --with-deps chromium
+          npx playwright test --project=chromium
+
+  # One place decides the version and stamps it, so the two platform builds
+  # cannot disagree about what they are building.
+  prepare:
+    needs: verify
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Verify updater signing secrets (fail fast)
         shell: bash
@@ -74,14 +141,15 @@ jobs:
           set -euo pipefail
           node -e "const fs=require('fs');const p='frontend/src-tauri/tauri.conf.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.version=process.env.VERSION;fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n')"
           sed -i "s/^version = \"[^\"]*\"/version = \"$VERSION\"/" frontend/src-tauri/Cargo.toml
-          python - <<'PY'
+          python3 - <<'PY'
           import os, re
           p = 'frontend/src/app/settings/page.tsx'
           s = open(p, encoding='utf-8').read()
           s = re.sub(r'const APP_VERSION = "[^"]*"', f'const APP_VERSION = "{os.environ["VERSION"]}"', s)
           open(p, 'w', encoding='utf-8').write(s)
           PY
-          echo "Stamped v$VERSION into all three files."
+          node frontend/scripts/check-versions.mjs
+          echo "Stamped v$VERSION into all four files."
 
       - name: Commit version bump and tag (main pushes only)
         if: steps.version.outputs.mode == 'bump'
@@ -93,10 +161,18 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           echo "$VERSION" > .github/version.txt
-          git add .github/version.txt
+          git add .github/version.txt frontend/src-tauri/tauri.conf.json frontend/src-tauri/Cargo.toml frontend/src/app/settings/page.tsx
           git commit -m "chore: release v$VERSION [skip ci]"
           git tag "v$VERSION"
           git push origin HEAD:main "v$VERSION"
+
+  release-windows:
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ needs.prepare.outputs.version }}
 
       - uses: actions/setup-node@v4
         with:
@@ -132,77 +208,130 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           cd frontend
-          npm install
+          npm ci
           # --verbose: tauri-bundler logs candle/light output at debug level
           # only. Without this flag a WiX compile error surfaces as the bare
           # message "failed to run ...\candle.exe" with the real CNDL error
           # swallowed (cost the v0.82.10 release build its full diagnosis).
           npm run tauri build -- --verbose
 
-      - name: Prepare release assets
+      - name: Collect signed installers
         shell: bash
         run: |
+          set -euo pipefail
           mkdir -p release-assets
-          # Tauri v2 createUpdaterArtifacts:true produces NO .zip on Windows:
-          # the updater re-uses the installer itself (x64-setup.exe / .msi)
-          # plus a .sig sidecar. Copy installer + signature pairs.
-          cp frontend/src-tauri/target/release/bundle/nsis/*.exe release-assets/ || true
-          cp frontend/src-tauri/target/release/bundle/nsis/*.exe.sig release-assets/ || true
+          cp frontend/src-tauri/target/release/bundle/nsis/*.exe release-assets/
+          cp frontend/src-tauri/target/release/bundle/nsis/*.exe.sig release-assets/
           cp frontend/src-tauri/target/release/bundle/msi/*.msi release-assets/ || true
           cp frontend/src-tauri/target/release/bundle/msi/*.msi.sig release-assets/ || true
-          echo "--- release-assets:"; ls -la release-assets
+          ls -la release-assets
 
-      - name: Generate latest.json for the updater
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets-windows
+          path: release-assets/*
+          if-no-files-found: error
+
+  release-linux:
+    needs: prepare
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ needs.prepare.outputs.version }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libappindicator3-dev \
+            librsvg2-dev patchelf libfuse2 desktop-file-utils
+
+      - name: Build Python Backend (onedir)
+        shell: bash
+        run: |
+          cd backend
+          pip install -r requirements.txt
+          pyinstaller --clean --noconfirm pasada-backend.spec
+          mkdir -p ../frontend/src-tauri/backend
+          cp -r dist/pasada-backend/. ../frontend/src-tauri/backend/
+
+      - name: Build and sign the AppImage
         shell: bash
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          python - <<'PY'
-          import json, os, glob
+          cd frontend
+          npm ci
+          npm run tauri build -- --bundles appimage
 
-          version = os.environ["VERSION"]
-          assets = {}
-          # v2 updater artifacts: the installer itself + .sig sidecar
-          for pattern in ("release-assets/*x64-setup.exe", "release-assets/*.msi"):
-              for path in glob.glob(pattern):
-                  name = os.path.basename(path)
-                  if os.path.exists(path + ".sig"):
-                      assets[name] = {
-                          "signature": open(path + ".sig", "r").read().strip(),
-                          "url": f"https://github.com/Meseten/PASADA/releases/download/v{version}/{name}",
-                      }
+      - name: Collect the AppImage and its updater bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp frontend/src-tauri/target/release/bundle/appimage/*.AppImage release-assets/
+          cp frontend/src-tauri/target/release/bundle/appimage/*.AppImage.sig release-assets/
+          cp frontend/src-tauri/target/release/bundle/appimage/*.AppImage.tar.gz release-assets/
+          cp frontend/src-tauri/target/release/bundle/appimage/*.AppImage.tar.gz.sig release-assets/
+          ls -la release-assets
 
-          if not assets:
-              raise SystemExit("No signed updater artifacts found: need x64-setup.exe + .sig or .msi + .sig. Check 'Prepare release assets' listing above.")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets-linux
+          path: release-assets/*
+          if-no-files-found: error
 
-          # Prefer the NSIS setup installer for the updater manifest.
-          setup = next((a for n, a in sorted(assets.items()) if n.endswith("x64-setup.exe")), None) \
-                  or list(assets.values())[0]
+  # One manifest, both platforms, then the release. Building latest.json here
+  # (rather than in each platform job) is what makes the Windows and Linux
+  # entries describe the same version.
+  publish:
+    needs: [prepare, release-windows, release-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
-          manifest = {
-              "version": version,
-              "notes": f"PASADA v{version}",
-              "pub_date": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-              "platforms": {"windows-x86_64": setup},
-          }
-          with open("release-assets/latest.json", "w") as f:
-              json.dump(manifest, f, indent=2)
-          print(json.dumps(manifest, indent=2))
-          PY
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: assets-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: List collected assets
+        run: ls -la release-assets
+
+      - name: Build latest.json for every platform
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          node frontend/scripts/build-latest-json.mjs release-assets "$VERSION" \
+            --require windows-x86_64 --require linux-x86_64
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.version.outputs.version }}
-          name: PASADA v${{ steps.version.outputs.version }}
+          tag_name: v${{ needs.prepare.outputs.version }}
+          name: PASADA v${{ needs.prepare.outputs.version }}
           body: |
-            PASADA v${{ steps.version.outputs.version }}
+            PASADA v${{ needs.prepare.outputs.version }}
 
-            New install: download and run the `...-setup.exe` installer below.
+            New install: download and run the installer for your computer
+            (`...-setup.exe` on Windows, the `.AppImage` on Linux).
 
             Already have PASADA? No download needed: open PASADA, go to
             Settings > General, find the App Updates card, and click
-            Check for Updates.
+            Check for Updates. It downloads the signed installer for this
+            operating system, verifies it, and restarts into the new version.
           # ONE glob only. Listing latest.json here AND relying on the
           # wildcard made the action upload it twice; the second upload
           # goes down the update-asset path and dies with

@@ -9,9 +9,13 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
-import { History, FileSignature, Edit, Printer, Search, PlusCircle, CheckCircle, XCircle, AlertCircle, AlertTriangle, ArchiveX, Loader2, Filter, Calendar, FileText, Download, Trash2, CheckSquare, Eye, Shield, RefreshCw, ArrowUpDown, X, CheckCircle2, Globe, Edit3, Save, Undo2 } from "lucide-react"
-import { API_URL, fetchWithAuth, resolveAutoChangeMotorDate } from "@/lib/api"
+import { History, FileSignature, Edit, Printer, PlusCircle, CheckCircle, XCircle, AlertCircle, AlertTriangle, ArchiveX, Loader2, Filter, Calendar, FileText, Download, Trash2, CheckSquare, Eye, Shield, RefreshCw, ArrowUpDown, X, CheckCircle2, Edit3, Save, Undo2 } from "lucide-react"
+import { API_URL, fetchWithAuth } from "@/lib/api"
+import { readSavePreview } from "@/lib/record-prefs"
+import { saveRecord, savedSummary, stripLocalAddress } from "@/lib/record-transaction"
+import { fetchRecordHistory, fetchRecordRestoreStatus, fileRecordRestore, newestUndoableLogId, revertRecordEdit } from "@/lib/record-actions"
 import { confirmDialog } from "@/components/ui/confirm-dialog"
+import RecordEditDialog from "@/components/record-edit-dialog"
 
 interface Member {
   id: string;
@@ -45,6 +49,20 @@ interface RouteInfo {
   route: string;
   display_name: string;
   dominant_route: string;
+}
+
+interface SummaryRow {
+  route: string;
+  total: number | string;
+  renewed: number | string;
+}
+
+interface SummaryData {
+  year?: number | string;
+  as_of_date: string;
+  rows: SummaryRow[];
+  grand_total: number | string;
+  grand_renewed: number | string;
 }
 
 interface Toast {
@@ -179,7 +197,7 @@ export default function TodaClient() {
 
   // PREVIEW MODAL STATE
   const [isSummaryOpen, setIsSummaryOpen] = useState(false);
-  const [summaryData, setSummaryData] = useState<any>(null);
+  const [summaryData, setSummaryData] = useState<SummaryData | null>(null);
   const [isSummaryLoading, setIsSummaryLoading] = useState(false);
   const [isDownloadingSummary, setIsDownloadingSummary] = useState(false);
   const [isPrintingSummary, setIsPrintingSummary] = useState(false);
@@ -204,6 +222,9 @@ export default function TodaClient() {
   })
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  // Counts History openings so a slow answer for a record the clerk has already
+  // navigated away from cannot replace the newer record's entries.
+  const historyRequest = useRef(0);
 
   const showToast = useCallback((message: string, type: 'success' | 'error' = 'success', action?: { label: string; onClick: () => void }) => {
     const id = Date.now()
@@ -295,30 +316,23 @@ export default function TodaClient() {
   const handleRevertEdit = useCallback(async (recordId: string, logId: string) => {
     setRevertingLogId(logId);
     try {
-      const res = await fetchWithAuth(`${API_URL}/api/operators/${encodeURIComponent(recordId)}/revert/${encodeURIComponent(logId)}`, { method: "PUT" });
-      // Read the body whatever the answer: refusals carry the plain-words
-      // reason (e.g. "this SBN is now used by another record") and that is
-      // exactly what the toast should say.
-      let data: any = null;
-      try { data = await res.json(); } catch { /* empty body is fine */ }
-      if (res.ok) {
-        showToast(data?.message || "Edit undone. The record is back to its values before that change.", "success");
-        await fetchMembersAndInfo();
-        // Keep the open History dialog honest: reload its entries so the
-        // undone edit is followed by a visible "undid the edit" entry.
+      const result = await revertRecordEdit(recordId, logId);
+      showToast(result.message, result.ok ? "success" : "error");
+      if (!result.ok) return;
+      await fetchMembersAndInfo();
+      // Only the open dialog for this record needs its entries reloaded, so the
+      // undone edit is followed by a visible "undid the edit" entry; a closed
+      // dialog refetches when it opens.
+      if (isHistoryOpen && activeMember?.id === recordId) {
         try {
-          const hres = await fetchWithAuth(`${API_URL}/logs/record/${encodeURIComponent(recordId)}`);
-          if (hres.ok) setHistoryLogs(await hres.json());
-        } catch { /* History refresh is best-effort */ }
-      } else {
-        showToast(data?.detail || "Could not undo that edit.", "error");
+          const logs = await fetchRecordHistory<LogEntry>(recordId);
+          if (logs) setHistoryLogs(logs);
+        } catch { /* the edit is already undone; History refresh is best-effort */ }
       }
-    } catch {
-      showToast("Network error while trying to undo the edit.", "error");
     } finally {
       setRevertingLogId(null);
     }
-  }, [fetchMembersAndInfo, showToast])
+  }, [activeMember, fetchMembersAndInfo, isHistoryOpen, showToast])
 
   useEffect(() => {
     const initialLoadId = window.setTimeout(() => {
@@ -375,40 +389,6 @@ export default function TodaClient() {
   // thousands. Clicking another row's action moves the ring there.
   const [spotlightId, setSpotlightId] = useState<string | null>(null);
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const isTyping = document.activeElement?.tagName === 'INPUT' || 
-                       document.activeElement?.tagName === 'TEXTAREA' || 
-                       document.activeElement?.tagName === 'SELECT' ||
-                       (document.activeElement as HTMLElement)?.isContentEditable ||
-                       document.activeElement?.getAttribute('role') === 'combobox' ||
-                       document.activeElement?.getAttribute('role') === 'textbox';
-                       
-      const hasOpenModal = document.querySelector('[role="dialog"]') !== null;
-      
-      if (e.key === '/' && !isTyping && !hasOpenModal) {
-        e.preventDefault();
-        searchInputRef.current?.focus();
-      }
-      if (e.altKey && e.key.toLowerCase() === 'n') {
-        e.preventDefault();
-        handleOpenAdd();
-      }
-      if (e.altKey && e.key.toLowerCase() === 'p') {
-        e.preventDefault();
-        setBatchModalOpen(true);
-      }
-      if (e.altKey && e.key.toLowerCase() === 'e') {
-        e.preventDefault();
-        handleExportMasterlist();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-    // handleExportMasterlist is recreated each render; re-binding the listener
-    // on render is cheap and keeps its closure fresh.
-  });
-
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     // NOTE: walang .toUpperCase() dito sa onChange. Dati kasi kapag nag-type ka ng
     // "dela" sa gitna ng pangalan, madi-dispatch yung toUpperCase() -> magbabago
@@ -423,13 +403,7 @@ export default function TodaClient() {
     setActiveMember(member); 
     setSpotlightId(member.id);
     
-    let safeAddress = member.address || "";
-    if (safeAddress.toUpperCase().endsWith(", NAIC, CAVITE")) {
-       safeAddress = safeAddress.substring(0, safeAddress.length - 14).trim();
-    } else if (safeAddress.toUpperCase().endsWith("NAIC, CAVITE")) {
-       safeAddress = safeAddress.substring(0, safeAddress.length - 12).trim();
-    }
-    if (safeAddress.endsWith(",")) safeAddress = safeAddress.slice(0, -1).trim();
+    const safeAddress = stripLocalAddress(member.address);
 
     setFormData({
         ...member,
@@ -470,23 +444,6 @@ export default function TodaClient() {
     }
   };
 
-  const handleOpenSummaryPreview = async () => {
-    setIsSummaryOpen(true);
-    setIsSummaryLoading(true);
-    try {
-      const res = await fetchWithAuth(`${API_URL}/api/toda-summary`);
-      if (res.ok) {
-        setSummaryData(await res.json());
-      } else {
-        showToast("Failed to load summary data.", "error");
-      }
-    } catch (e) {
-      showToast("Network error while loading summary.", "error");
-    } finally {
-      setIsSummaryLoading(false);
-    }
-  };
-
   const handleDownloadSummaryWord = async () => {
     if (isDownloadingSummary || !summaryData) return;
     setIsDownloadingSummary(true);
@@ -514,7 +471,7 @@ export default function TodaClient() {
       } else {
         showToast("Failed to download Word document.", "error");
       }
-    } catch (error) {
+    } catch {
       showToast("Network error during download.", "error");
     } finally {
       setIsDownloadingSummary(false);
@@ -572,7 +529,7 @@ export default function TodaClient() {
         setIsPrintingSummary(false);
         showToast("Print generation failed.", "error");
       }
-    } catch (error) {
+    } catch {
       setIsPrintingSummary(false);
       showToast("Network error during print generation.", "error");
     }
@@ -645,7 +602,7 @@ export default function TodaClient() {
         const err = await res.json();
         showToast(err.detail || "Failed to rename route.", "error");
       }
-    } catch (err) {
+    } catch {
       showToast("Network error while renaming route.", "error");
     } finally {
       setIsRenaming(false);
@@ -728,7 +685,7 @@ export default function TodaClient() {
         await fetchMembersAndInfo();
         showToast(`Restored ${lastDeletedIds.length} operator(s).`, "success");
         setLastDeletedIds([]);
-    } catch (e) {
+    } catch {
         showToast("Network error while trying to restore.", "error");
     } finally {
         setIsDeleting(false);
@@ -791,6 +748,63 @@ export default function TodaClient() {
     const filename = `${safeRouteName} ${new Date().getFullYear()} - ${statusFilter.toUpperCase()}.xlsx`;
     executeDownloadWithGuard(filename, executeExport);
   };
+
+  // SUMMARY PREVIEW: counts every renewal on this line so the official TOTAL
+  // RENEWAL document can be checked before it is printed or downloaded.
+  const handleOpenSummaryPreview = async () => {
+    setIsSummaryOpen(true);
+    setIsSummaryLoading(true);
+    try {
+      const res = await fetchWithAuth(`${API_URL}/api/toda-summary`);
+      if (res.ok) {
+        setSummaryData(await res.json());
+      } else {
+        showToast("Failed to load summary data.", "error");
+      }
+    } catch {
+      showToast("Network error while loading summary.", "error");
+    } finally {
+      setIsSummaryLoading(false);
+    }
+  };
+
+  // SHORTCUTS: "/" focuses the search box, Alt+N opens the add form, Alt+P
+  // opens the batch panel and Alt+E exports, exactly like a TODA page. The
+  // effect sits below every handler it calls so none is used before its
+  // declaration.
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const isTyping = document.activeElement?.tagName === 'INPUT' ||
+                       document.activeElement?.tagName === 'TEXTAREA' ||
+                       document.activeElement?.tagName === 'SELECT' ||
+                       (document.activeElement as HTMLElement)?.isContentEditable ||
+                       document.activeElement?.getAttribute('role') === 'combobox' ||
+                       document.activeElement?.getAttribute('role') === 'textbox';
+
+      const hasOpenModal = document.querySelector('[role="dialog"]') !== null;
+
+      if (e.key === '/' && !isTyping && !hasOpenModal) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+      if (e.altKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        handleOpenAdd();
+      }
+      if (e.altKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setBatchModalOpen(true);
+      }
+      if (e.altKey && e.key.toLowerCase() === 'e') {
+        e.preventDefault();
+        handleExportMasterlist();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+    // handleExportMasterlist is recreated each render; re-binding the listener
+    // on render is cheap and keeps its closure fresh.
+  });
 
   const handleDownloadWord = (member: Member) => {
     if (isDownloadingId) return;
@@ -1040,7 +1054,7 @@ export default function TodaClient() {
                 return;
             }
         }
-    } catch (e) {
+    } catch {
         console.error("Batch merge failed on server, falling back to sequential processing...");
     }
     
@@ -1101,64 +1115,52 @@ export default function TodaClient() {
 
   const handleRequestRestore = async () => {
     if (!activeMember || !restoreStatus?.is_deleted) return;
-    let reason: string | null = "";
-    if (restoreStatus.current_role !== "Admin") {
-      reason = (await confirmDialog({
-        mode: "prompt",
-        title: `Request restore — ${activeMember.sbn_no}`,
-        message: "Tell the Admin why this record should come back. It goes to the Admin console for approval.",
-        fieldNote: "Shown in Activity History next to the restore request.",
-        confirmLabel: "Send request",
-      })) as string | null;
-      if (reason === null) return;
-    } else {
-      reason = (await confirmDialog({
-        mode: "prompt",
-        title: `Restore now — ${activeMember.sbn_no}`,
-        message: "As Admin you can bring the record back immediately. A reason is recorded in the audit log.",
-        confirmLabel: "Restore now",
-      })) as string | null;
-      if (reason === null) return;
-    }
+    const isAdmin = restoreStatus.current_role === "Admin";
+    const reason = (await confirmDialog({
+      mode: "prompt",
+      title: `${isAdmin ? "Restore now" : "Request restore"} — ${activeMember.sbn_no}`,
+      message: isAdmin
+        ? "As Admin you can bring the record back immediately. A reason is recorded in the audit log."
+        : "Tell the Admin why this record should come back. It goes to the Admin console for approval.",
+      fieldNote: isAdmin ? undefined : "Shown in Activity History next to the restore request.",
+      confirmLabel: isAdmin ? "Restore now" : "Send request",
+    })) as string | null;
+    if (reason === null) return;
     setRestoreBusy(true);
     try {
-      const res = await fetchWithAuth(`${API_URL}/api/restore-records/ticket`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ record_ids: [activeMember.id], override_reason: reason || undefined, reason: reason || undefined }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.detail || "Request failed");
-      if (data.status === "success") {
-        showToast(data.message || "Record restored.", "success");
+      const result = await fileRecordRestore(activeMember.id, reason);
+      showToast(result.message, result.ok ? "success" : "error");
+      if (!result.ok) return;
+      if (result.status === "success") {
         await fetchMembersAndInfo();
         setIsHistoryOpen(false);
       } else {
-        // ticket_filed
-        showToast(data.message || "Restore request sent for approval.", "success");
+        // ticket_filed: the dialog stays open and its button now reads "pending".
+        try {
+          const status = await fetchRecordRestoreStatus(activeMember.id);
+          if (status) setRestoreStatus(status);
+        } catch { /* already filed; the banner just keeps its wording */ }
       }
-      const st = await fetchWithAuth(`${API_URL}/tickets/for-record/${activeMember.id}`);
-      if (st.ok) setRestoreStatus(await st.json());
-    } catch (e: any) {
-      showToast(e?.detail || e?.message || "Could not file the restore request.", "error");
     } finally {
       setRestoreBusy(false);
     }
   };
 
   const handleOpenHistory = async (member: Member) => {
+    const request = ++historyRequest.current
     setActiveMember(member)
     setSpotlightId(member.id)
     setRestoreStatus(null)
     try {
-      const res = await fetchWithAuth(`${API_URL}/logs/record/${member.id}`)
-      if (res.ok) setHistoryLogs(await res.json())
+      const logs = await fetchRecordHistory<LogEntry>(member.id)
+      if (request !== historyRequest.current) return // a newer History was opened
+      setHistoryLogs(logs ?? [])
       setIsHistoryOpen(true)
-      // CHANGE 1: ask the backend whether this record is deleted and whether a
-      // restore request is already pending for it, so the History dialog can
-      // show the live "Request restore" affordance (or "Restore pending...").
-      const st = await fetchWithAuth(`${API_URL}/tickets/for-record/${member.id}`)
-      if (st.ok) setRestoreStatus(await st.json())
+      // Ask the backend whether this record is deleted and whether a restore
+      // request is already pending for it, so the History dialog can show the
+      // live "Request restore" affordance (or "Restore pending...").
+      const status = await fetchRecordRestoreStatus(member.id)
+      if (request === historyRequest.current && status) setRestoreStatus(status)
     } catch (error) {
       console.error("Failed to load history", error)
       showToast("Network error while fetching record history.", "error")
@@ -1167,112 +1169,55 @@ export default function TodaClient() {
 
   const handleSubmitForm = async (e: React.FormEvent, isAdd: boolean) => {
     e.preventDefault()
-    
-    try {
-      const finalDrivingRoute = formData.driving_route.trim() !== "" ? formData.driving_route : formData.route;
-      
-      const finalIssueDate = formData.issue_date;
-      const finalValidUntil = formData.valid_until;
 
-      // Dito lang inilalagay yung uppercase (sa save), hindi habang nagta-type.
-      // Ganito rin sa ibang text fields para walang cursor jump sa gitna ng typing.
-      const upperTrim = (s: string) => s.toUpperCase();
-
-      let finalAddress = formData.address.trim().toUpperCase();
-      if (finalAddress) {
-          if (!finalAddress.endsWith("NAIC, CAVITE")) {
-              finalAddress = finalAddress.endsWith(",") ? `${finalAddress} NAIC, CAVITE` : `${finalAddress}, NAIC, CAVITE`;
-          }
-      }
-
-      const payload = { 
-        ...formData, 
-        address: finalAddress,
-        sbn_no: upperTrim(formData.sbn_no.trim()),
-        original_sbn_no: upperTrim((formData.original_sbn_no || "").trim()),
-        operator_name: upperTrim(formData.operator_name.trim()),
-        motor_no: upperTrim(formData.motor_no.trim()),
-        chassis_no: upperTrim(formData.chassis_no.trim()),
-        make: upperTrim(formData.make.trim()),
-        plate_no: upperTrim(formData.plate_no.trim()),
-        driving_route: upperTrim(finalDrivingRoute),
-        issue_date: finalIssueDate,
-        valid_until: finalValidUntil,
-        route: safeRouteName
-      }
-
-      const autoMotorDate = localStorage.getItem("pasada_auto_change_motor_date");
-      const autoMotorDateEnabled = resolveAutoChangeMotorDate(autoMotorDate);
-      
-      const endpointUrl = isAdd 
-        ? `${API_URL}/api/operators` 
-        : `${API_URL}/franchise/${formData.id}?auto_change_motor_date=${autoMotorDateEnabled}`;
-
-      const response = await fetchWithAuth(endpointUrl, {
-        method: isAdd ? "POST" : "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      })
-      
-      if (response.ok) {
-        const data = await response.json();
-        if (isAdd) {
-          setIsAddOpen(false)
-        } else {
-          setIsEditOpen(false)
-        }
-        
-        const refreshedList = await fetchMembersAndInfo();
-        // Keep the saved record highlighted in the list after the dialogs close.
-        setSpotlightId(formData.id || null);
-        
-        const returnedIssue = data.issue_date ? data.issue_date.split('T')[0] : "None";
-        const returnedValid = data.valid_until ? data.valid_until.split('T')[0] : "None";
-        const returnedSBN = data.sbn_no || payload.sbn_no;
-        
-        const showPreviewPref = localStorage.getItem("pasada_show_save_preview");
-        const shouldShowPreview = showPreviewPref === null || showPreviewPref === "true";
-
-        // UNDO-ON-SAVE: right after a successful EDIT, the toast offers a
-        // one-click "Undo Changes". The server already saved the record's
-        // pre-edit values inside the audit entry this edit just wrote, so we
-        // only need the newest entry that carries one. Never blocks the save
-        // flow — if the lookup fails the toast simply appears without it.
-        let undoAction: { label: string; onClick: () => void } | undefined = undefined;
-        if (!isAdd && formData.id) {
-            try {
-                const hres = await fetchWithAuth(`${API_URL}/logs/record/${encodeURIComponent(formData.id)}`);
-                if (hres.ok) {
-                    const logs: Array<{ id: string; before_values?: string | null }> = await hres.json();
-                    const latestUndoable = logs.find(l => l.before_values);
-                    if (latestUndoable) {
-                        const targetId = formData.id, targetLog = latestUndoable.id;
-                        undoAction = { label: "Undo Changes", onClick: () => { void handleRevertEdit(targetId, targetLog); } };
-                    }
-                }
-            } catch { /* toast without undo */ }
-        }
-
-        if (shouldShowPreview) {
-            showToast(`Record ${isAdd ? "added" : "updated"}. Date Issued: ${returnedIssue}, Valid until: ${returnedValid}, SBN: ${returnedSBN}.`, "success", undoAction);
-            
-            if (refreshedList && refreshedList.length > 0) {
-                const savedRecord = refreshedList.find(m => m.sbn_no === returnedSBN);
-                if (savedRecord) {
-                    setViewMember(savedRecord);
-                    setIsViewOpen(true);
-                }
-            }
-        } else {
-            showToast(`Saved SBN: ${returnedSBN}`, "success", undoAction);
-        }
-        
-      } else {
-        const err = await response.json()
-        showToast(err.detail || "Failed to save record.", "error")
-      }
-    } catch {
+    // One shared save for both pages: same payload, same address suffix, same
+    // Settings preference, same result shape. The page only decides what to do
+    // with a saved record afterwards.
+    const result = await saveRecord(formData, safeRouteName, isAdd)
+    if (result.kind === "unreachable") {
       showToast("Network error while trying to save record. Please check your connection.", "error")
+      return
+    }
+    if (result.kind === "refused") {
+      showToast(result.detail, "error")
+      return
+    }
+
+    if (isAdd) {
+      setIsAddOpen(false)
+    } else {
+      setIsEditOpen(false)
+    }
+
+    const refreshedList = await fetchMembersAndInfo()
+    // Keep the saved record highlighted in the list after the dialogs close.
+    setSpotlightId(formData.id || null)
+
+    const { issue: returnedIssue, valid: returnedValid, sbn: returnedSBN } = savedSummary(result.data, formData.sbn_no)
+
+    // UNDO-ON-SAVE: right after a successful EDIT, the toast offers a
+    // one-click "Undo Changes". The server already saved the record's
+    // pre-edit values inside the audit entry this edit just wrote, so we
+    // only need the newest entry that carries one. Never blocks the save
+    // flow: if the lookup fails the toast simply appears without it.
+    const savedRecordId = formData.id
+    const undoLogId = !isAdd && savedRecordId ? await newestUndoableLogId(savedRecordId) : null
+    const undoAction = !isAdd && savedRecordId && undoLogId
+      ? { label: "Undo Changes", onClick: () => { void handleRevertEdit(savedRecordId, undoLogId) } }
+      : undefined
+
+    if (readSavePreview()) {
+      showToast(`Record ${isAdd ? "added" : "updated"}. Date Issued: ${returnedIssue}, Valid until: ${returnedValid}, SBN: ${returnedSBN}.`, "success", undoAction)
+
+      if (refreshedList && refreshedList.length > 0) {
+        const savedRecord = refreshedList.find(m => m.sbn_no === returnedSBN)
+        if (savedRecord) {
+          setViewMember(savedRecord)
+          setIsViewOpen(true)
+        }
+      }
+    } else {
+      showToast(`Saved SBN: ${returnedSBN}`, "success", undoAction)
     }
   };
 
@@ -1426,9 +1371,11 @@ export default function TodaClient() {
               </Button>
             )}
           </div>
-          <p className="text-muted-foreground mt-1 text-sm md:text-base font-bold min-h-[24px]">
-            {isLoading && !routeInfo ? "..." : subtitleText}
-          </p>
+          <div className="mt-1 min-h-[24px]">
+            {isLoading && !routeInfo
+              ? <div className="mt-1.5 h-4 w-64 animate-pulse rounded bg-muted/60" />
+              : <p className="text-muted-foreground text-sm md:text-base font-bold">{subtitleText}</p>}
+          </div>
         </div>
         
         <div className="flex flex-col gap-3 w-full xl:w-auto">
@@ -1475,6 +1422,11 @@ export default function TodaClient() {
             <Button variant="outline" onClick={handleExportMasterlist} disabled={isExporting} className="flex-1 w-full sm:w-auto shadow-sm hover:shadow-md transition-all duration-300 h-11 px-6 rounded-lg font-bold border-border/60 bg-background text-emerald-600" data-tip="Downloads the current list as an Excel file. Only the records matching the status filter above are included. (Alt+E)">
               {isExporting ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : exportSuccess ? <CheckCircle2 className="mr-2 h-5 w-5 text-emerald-500" /> : <Download className="mr-2 h-5 w-5" />}
               Export Excel
+            </Button>
+
+            <Button variant="outline" onClick={() => { void handleOpenSummaryPreview(); }} disabled={isSummaryLoading} className="flex-1 w-full sm:w-auto shadow-sm hover:shadow-md transition-all duration-300 h-11 px-6 rounded-lg font-bold border-border/60 bg-background text-slate-700 dark:text-slate-200" data-tip="Shows the renewal counts for this line before printing or downloading the official TOTAL RENEWAL document.">
+              {isSummaryLoading ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <FileText className="mr-2 h-5 w-5" />}
+              Summary
             </Button>
             
             <Button variant="outline" onClick={() => setBatchModalOpen(true)} className="flex-1 w-full sm:w-auto shadow-sm hover:shadow-md transition-all duration-300 h-11 px-6 rounded-lg font-bold border-border/60 bg-background text-blue-600" data-tip="Print many MTOP certificates at once: pick which TODAs and which dates, and they merge into one print job. (Alt+P)">
@@ -1612,7 +1564,7 @@ export default function TodaClient() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {summaryData.rows.map((row: any, i: number) => (
+                      {summaryData.rows.map((row: SummaryRow, i: number) => (
                         <TableRow key={row.route}>
                           <TableCell className="font-medium text-muted-foreground">{i + 1}</TableCell>
                           <TableCell className="font-bold">{row.route}</TableCell>
@@ -1893,61 +1845,15 @@ export default function TodaClient() {
         </DialogContent>
       </Dialog>
 
-      {/* EDIT OPERATOR DIALOG */}
-      <Dialog open={isEditOpen} onOpenChange={setIsEditOpen}>
-        <DialogContent className="sm:max-w-[550px] shadow-2xl rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-2xl font-bold">Edit / Renew Operator</DialogTitle>
-            <DialogDescription>Update record details or clear fields to set as Vacant.</DialogDescription>
-          </DialogHeader>
-          <form onSubmit={(e) => handleSubmitForm(e, false)} className="space-y-5 mt-2">
-            <div className="grid grid-cols-2 gap-5">
-              <div className="space-y-2">
-                <Label className="font-semibold flex justify-between">SBN No. <span className="text-blue-500 font-normal italic text-xs">Edit to Renew</span></Label>
-                <Input name="sbn_no" value={formData.sbn_no} onChange={handleInputChange} className="border-blue-500 bg-blue-50/50 dark:bg-blue-950/20 font-mono text-lg font-bold shadow-inner h-11 w-full" required />
-              </div>
-              <div className="space-y-2"><Label className="font-semibold">Plate No.</Label><Input name="plate_no" value={formData.plate_no} onChange={handleInputChange} placeholder="Leave blank if None" className="h-11 uppercase" /></div>
-            </div>              <div className="space-y-2"><Label className="font-semibold">Operator Name</Label><Input name="operator_name" value={formData.operator_name} onChange={handleInputChange} placeholder="Leave blank for Vacant Slot" className="h-11 uppercase" /></div>
-            <div className="space-y-2">
-              <Label className="font-semibold flex justify-between items-center">
-                <span>Barangay <span className="text-[10px] text-muted-foreground font-normal ml-1">(* , NAIC, CAVITE is auto-added)</span></span>
-              </Label>
-              <Input name="address" value={formData.address} onChange={handleInputChange} placeholder="e.g. BANCAAN" className="h-11 uppercase" />
-            </div>
-            
-            <div className="grid grid-cols-2 gap-4">
-               <div className="space-y-2"><Label className="font-semibold">Make</Label><Input name="make" value={formData.make} onChange={handleInputChange} placeholder="e.g. HONDA" className="uppercase" /></div>
-               <div className="space-y-2"><Label className="font-semibold">Driving Route</Label><Input name="driving_route" value={formData.driving_route} onChange={handleInputChange} placeholder="Leave blank to inherit" className="uppercase" /></div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2"><Label className="font-semibold">Motor No.</Label><Input name="motor_no" value={formData.motor_no} onChange={handleInputChange} placeholder="Optional" className="uppercase" /></div>
-              <div className="space-y-2"><Label className="font-semibold">Chassis No.</Label><Input name="chassis_no" value={formData.chassis_no} onChange={handleInputChange} placeholder="Optional" className="uppercase" /></div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4 mt-2">
-                <div className="space-y-2">
-                    <Label className="font-semibold flex justify-between items-center">
-                      <span>Issue Date <span className="text-blue-500 font-normal italic text-[10px] ml-1">Optional Override</span></span>
-                      <button type="button" onClick={() => { const d = new Date(); setFormData({...formData, issue_date: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')}) }} className="text-[10px] bg-blue-100 text-blue-700 px-2 py-0.5 rounded border border-blue-200 hover:bg-blue-200 transition-colors font-bold shadow-sm cursor-pointer whitespace-nowrap">Set Today</button>
-                    </Label>
-                    <Input type="date" name="issue_date" value={formData.issue_date} onChange={handleInputChange} className="h-11 bg-background text-foreground" />
-                </div>
-                <div className="space-y-2">
-                    <Label className="font-semibold flex justify-between items-center">
-                      <span>Valid Until <span className="text-blue-500 font-normal italic text-[10px] ml-1">Optional Override</span></span>
-                      <button type="button" onClick={() => setFormData({...formData, valid_until: `${currentYear}-12-31`})} className="text-[10px] bg-blue-100 text-blue-700 px-2 py-0.5 rounded border border-blue-200 hover:bg-blue-200 transition-colors font-bold shadow-sm cursor-pointer whitespace-nowrap">Set Dec 31, {currentYear}</button>
-                    </Label>
-                    <Input type="date" name="valid_until" value={formData.valid_until} onChange={handleInputChange} className="h-11 bg-background text-foreground" />
-                </div>
-            </div>
-            <p className="text-xs text-muted-foreground mt-2 italic">* Dates auto-generate for Renewals. For Change Motor, auto-date can be toggled in Settings; otherwise use Set Today.</p>
-            <DialogFooter className="pt-4">
-              <Button type="submit" className="w-full h-11 text-md font-bold bg-blue-600 hover:bg-blue-700 transition-colors shadow-md text-white">Save Changes</Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {/* EDIT OPERATOR DIALOG: one shared component, so a TODA line and
+          Global Search cannot drift apart in fields or wording. */}
+      <RecordEditDialog
+        open={isEditOpen}
+        onOpenChange={setIsEditOpen}
+        form={formData}
+        onFormChange={(patch) => setFormData(prev => ({ ...prev, ...patch }))}
+        onSubmit={(e) => handleSubmitForm(e, false)}
+      />
 
       {/* RECORD HISTORY DIALOG */}
       <Dialog open={isHistoryOpen} onOpenChange={setIsHistoryOpen}>
@@ -2121,7 +2027,7 @@ export default function TodaClient() {
               <Download className="h-5 w-5 text-orange-500" /> Re-download File?
             </DialogTitle>
             <DialogDescription className="text-sm mt-2 font-medium">
-              You have already downloaded <span className="font-bold text-foreground">"{pendingDownload?.name}"</span> during this session. Do you want to download it again?
+              You have already downloaded <span className="font-bold text-foreground">&ldquo;{pendingDownload?.name}&rdquo;</span> during this session. Do you want to download it again?
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="mt-4 flex gap-2">

@@ -7,7 +7,7 @@ import { render, screen, waitFor, cleanup } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
 const { fetchWithAuthMock, confirmDialogMock } = vi.hoisted(() => ({
-  fetchWithAuthMock: vi.fn(),
+  fetchWithAuthMock: vi.fn<(url: string, init: { method?: string; body?: string }) => unknown>(),
   confirmDialogMock: vi.fn(),
 }))
 
@@ -43,7 +43,7 @@ vi.mock("next/navigation", () => ({
 import AdminConsole from "./page"
 
 type FetchInit = { method?: string; body?: string }
-type Handler = (url: string, init: FetchInit) => any
+type Handler = (url: string, init: FetchInit) => unknown
 
 const ok = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body })
 
@@ -74,7 +74,7 @@ function mountAdminAdmin() {
 }
 
 const POSTS = () =>
-  fetchWithAuthMock.mock.calls.filter(([, i]: any) => i?.method === "POST")
+  fetchWithAuthMock.mock.calls.filter(([, i]) => i?.method === "POST")
 
 beforeEach(() => {
   fetchWithAuthMock.mockReset()
@@ -124,8 +124,8 @@ describe("Admin console — RESTORE NOW on the Approvals tab (CHANGE 4)", () => 
     )
     // The restore POST and the ticket-closing approve POST both went out.
     await waitFor(() => {
-      expect(POSTS().filter(([u]: any) => String(u).includes("/api/restore-records/ticket"))).toHaveLength(1)
-      expect(POSTS().filter(([u]: any) => String(u).includes("/admin/tickets/T-1/approve"))).toHaveLength(1)
+      expect(POSTS().filter(([u]) => String(u).includes("/api/restore-records/ticket"))).toHaveLength(1)
+      expect(POSTS().filter(([u]) => String(u).includes("/admin/tickets/T-1/approve"))).toHaveLength(1)
     })
     // refreshTickets reloaded the (now empty) queue.
     await waitFor(() => expect(screen.queryByRole("button", { name: /Approve/i })).not.toBeInTheDocument())

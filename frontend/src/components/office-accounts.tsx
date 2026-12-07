@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { KeyRound, Loader2, RefreshCw, Save, ShieldQuestion, UserCheck, UserX } from "lucide-react";
 import { API_URL, fetchWithAuth } from "@/lib/api";
+import { loadJson } from "@/lib/load";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 
@@ -57,23 +58,25 @@ export default function OfficeAccounts({ notify, title = "Office accounts", blur
   );
 
   const loadUsers = useCallback(async () => {
-    try {
-      const res = await fetchWithAuth(`${API_URL}/users`);
-      if (res.ok) setUsers(await res.json());
-      else {
-        const err = await res.json().catch(() => ({}));
-        notify(err.detail || "Could not load accounts.", "error");
-      }
-    } catch {
-      notify("Network error. Could not load accounts.", "error");
-    } finally {
-      setUsersLoading(false);
-    }
+    const result = await loadJson<ManagedUser[]>(`${API_URL}/users`);
+    if (result.kind === "ok") setUsers(result.data);
+    else if (result.kind === "refused") notify(result.detail || "Could not load accounts.", "error");
+    else notify("Network error. Could not load accounts.", "error");
+    setUsersLoading(false);
   }, [notify]);
 
   useEffect(() => {
-    loadUsers();
-  }, [loadUsers]);
+    let cancelled = false;
+    loadJson<ManagedUser[]>(`${API_URL}/users`)
+      .then(result => {
+        if (cancelled) return;
+        if (result.kind === "ok") setUsers(result.data);
+        else if (result.kind === "refused") notify(result.detail || "Could not load accounts.", "error");
+        else notify("Network error. Could not load accounts.", "error");
+      })
+      .finally(() => { if (!cancelled) setUsersLoading(false); });
+    return () => { cancelled = true; };
+  }, [notify]);
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();

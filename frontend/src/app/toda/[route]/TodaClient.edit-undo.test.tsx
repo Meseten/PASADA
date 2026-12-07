@@ -9,7 +9,7 @@ import { render, screen, waitFor, cleanup } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
 const { fetchWithAuthMock, confirmDialogMock } = vi.hoisted(() => ({
-  fetchWithAuthMock: vi.fn(),
+  fetchWithAuthMock: vi.fn<(url: string, init: { method?: string; body?: string }) => unknown>(),
   confirmDialogMock: vi.fn(),
 }))
 
@@ -32,7 +32,7 @@ vi.mock("next/navigation", () => ({
 import TodaClient from "./TodaClient"
 
 type FetchInit = { method?: string; body?: string }
-type Handler = (url: string, init: FetchInit) => any
+type Handler = (url: string, init: FetchInit) => unknown
 
 const MEMBER = {
   id: "REC-1",
@@ -69,7 +69,7 @@ function mountToda(role: string) {
 }
 
 const PUTS = () =>
-  fetchWithAuthMock.mock.calls.filter(([, i]: any) => i?.method === "PUT")
+  fetchWithAuthMock.mock.calls.filter(([, i]) => i?.method === "PUT")
 
 beforeEach(() => {
   fetchWithAuthMock.mockReset()
@@ -122,7 +122,7 @@ describe("TodaClient — EDIT UNDO", () => {
     // Undoing sends a PUT to the revert endpoint with the ENTRY's log id.
     await userEvent.click(btn)
     await waitFor(() => {
-      const put = PUTS().find(([u]: any) => String(u).includes("/api/operators/REC-1/revert/LOG-1"))
+      const put = PUTS().find(([u]) => String(u).includes("/api/operators/REC-1/revert/LOG-1"))
       expect(put).toBeTruthy()
     })
     // A distinct toast appears (not the wrong-record caption).
@@ -185,9 +185,12 @@ describe("TodaClient — EDIT UNDO", () => {
     const undo = toast.closest("button")!
     await userEvent.click(undo)
     await waitFor(() => {
-      expect(PUTS().some(([u]: any) => String(u).includes("/api/operators/REC-1/revert/LOG-SAVE-1"))).toBe(true)
+      expect(PUTS().some(([u]) => String(u).includes("/api/operators/REC-1/revert/LOG-SAVE-1"))).toBe(true)
     })
-  })
+    // The inner waits above already allow 3 s + 4 s + 4 s. Vitest's 5 s
+    // default cut the test off on a busy machine even when every step was
+    // passing, so the outer budget now matches the inner ones.
+  }, 20000)
 
   it("when the server refuses the undo, the plain-words refusal is shown and nothing silently proceeds", async () => {
     mountToda("Clerk")
@@ -205,7 +208,7 @@ describe("TodaClient — EDIT UNDO", () => {
         },
       ]),
       "/tickets/for-record/REC-1": () => ok({ is_deleted: false, restore_requested: false, current_role: "Clerk" }),
-      "/api/operators/REC-1/revert": (_u) => ok(
+      "/api/operators/REC-1/revert": () => ok(
         { detail: "Cannot undo: the SBN from that edit is now used by another record on this computer." },
         409,
       ),

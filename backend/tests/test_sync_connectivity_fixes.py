@@ -54,6 +54,23 @@ def _clean_sync_state():
 # ---------------------------------------------------------------------------
 # CHANGE 1: unicast replay port
 # ---------------------------------------------------------------------------
+def test_peer_registered_at_the_packets_real_address():
+    # A computer whose get_local_ip() names a VPN address no one can open
+    # still sends FROM its real LAN address. The packet that arrived proves
+    # that address reachable, so pulls must go there, not to the VPN one.
+    assert se._reachable_address(("10.9.1.1", 54321), "10.9.9.9") == "10.9.1.1"
+
+
+def test_loopback_packet_keeps_the_declared_lan_address():
+    # Two test instances on one machine come from 127.0.0.1 while naming a
+    # real LAN address; that declared address is the useful one there.
+    assert se._reachable_address(("127.0.0.1", 54321), "192.168.1.10") == "192.168.1.10"
+
+
+def test_missing_source_keeps_the_declared_address():
+    assert se._reachable_address(None, "192.168.1.10") == "192.168.1.10"
+
+
 def test_unicast_reply_targets_live_sync_port(monkeypatch):
     """Challenge/secret replies go unicast to the DESTINATION'S discovery
     port — which is SYNC_PORT (env-overridable), never the hardcoded
@@ -508,3 +525,52 @@ def test_pull_payload_includes_record_stamped_at_the_watermark():
             db.commit()
         finally:
             db.close()
+
+
+# ---------------------------------------------------------------------------
+# CHANGE 5: broadcast list without a resolvable host name
+# ---------------------------------------------------------------------------
+def test_local_addresses_read_nics_when_the_name_does_not_resolve(monkeypatch):
+    # A computer whose own name has no /etc/hosts entry (or no DNS on the
+    # closed LAN) made getaddrinfo(hostname) return nothing, so the signed
+    # broadcast list was empty and LAN sync was silently dead — the office
+    # read "0 connected computers" with every cable plugged in. psutil
+    # enumerates the NICs themselves, so the address is still found.
+    class _Addr:
+        def __init__(self, address):
+            self.family = se.socket.AF_INET
+            self.address = address
+
+    def _boom(*args, **kwargs):
+        raise OSError("name does not resolve")
+
+    import psutil
+    # The suite pins a lab target; this test is about the real broadcast
+    # list, so the override is cleared for it.
+    monkeypatch.delenv("PASADA_SYNC_TARGETS", raising=False)
+    monkeypatch.setattr(se.socket, "getaddrinfo", _boom)
+    monkeypatch.setattr(
+        psutil, "net_if_addrs",
+        lambda: {"lo": [_Addr("127.0.0.1")], "wlan0": [_Addr("10.77.0.1")]})
+
+    assert se._local_ipv4_addresses() == ["10.77.0.1"]
+    assert (
+        str(se.ipaddress.ip_network("10.77.0.1/24", strict=False).broadcast_address)
+        in {target for target, _port in se._sync_destinations()}
+    ), "no broadcast target was built, so peers would never hear this machine"
+
+
+def test_local_addresses_fall_back_to_the_name_only_without_psutil(monkeypatch):
+    # If psutil itself is missing, the old path still answers rather than
+    # crashing the broadcast thread.
+    import psutil
+
+    def _boom(*args, **kwargs):
+        raise OSError("system not ready")
+
+    monkeypatch.setattr(psutil, "net_if_addrs", _boom)
+    monkeypatch.setattr(
+        se.socket, "getaddrinfo",
+        lambda *a, **k: [(2, 1, 6, "", ("10.77.0.9", 0))])
+
+    assert se._local_ipv4_addresses() == ["10.77.0.9"]

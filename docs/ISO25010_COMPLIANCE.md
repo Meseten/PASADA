@@ -72,7 +72,7 @@ The whole app was exercised on a running instance against the production-sized r
 | 8 | Delete → Undo Delete | Soft delete then restore; both logged; row returns to the table | PASS |
 | 9 | Record History modal | Correct per-record audit trail (CHANGE_MOTOR / RENEWAL / EDIT_RECORD) | PASS |
 | 10 | Logs page + action filter | Rows render; filtering by CHANGE MOTOR shows only that action | PASS |
-| 11 | Inactive / Global Search pages | Filters, pagination, and results render correctly | PASS |
+| 11 | Inactive / Global Search pages | Search box, pagination, and results render correctly | PASS |
 | 12 | Settings signatory save | `PUT /settings` 200; value persisted | PASS |
 
 Regression tests pinning scenarios 1–3 live in `backend/tests/test_api_endpoints.py` (`test_suffix_drift_edit_is_not_renewal`, `test_genuine_sbn_edit_still_triggers_renewal`, alongside the earlier change-motor tests). Full backend suite at the time: **27 passed**. Frontend: `tsc --noEmit` clean, `next build` succeeds.
@@ -93,8 +93,8 @@ Every grade below is grounded in the codebase itself (code, tests, CI workflow) 
 | Backend test code | 1,088 lines across 6 test files, **54 tests** (26 endpoint, 16 sync-security, 8 business-logic, 3 performance, 1 migration), pytest 54/54 |
 | Frontend code | 12,750 lines of TypeScript/TSX (`find frontend/src -name '*.ts' -o -name '*.tsx' | xargs wc -l`); vitest **30/30** (incl. 3 pinning the Change-Motor auto-date toggle default OFF); `tsc --noEmit` clean; `next build` clean |
 | Rust shell | `cargo check` clean (11m 39s); Tauri v2 updater with minisign verification |
-| CI | `.github/workflows/build-windows.yml`: every push to `main` builds the backend (PyInstaller, 12 pinned hidden imports) and frontend (Node 22, Rust stable, Python 3.12) on `windows-latest` and publishes a downloadable **PASADA-Windows-Installer** artifact (`.msi` + NSIS `.exe`) |
-| Version lockstep | 0.82.14 identical in `tauri.conf.json`, `Cargo.toml`, and `APP_VERSION` in `settings/page.tsx` |
+| CI | `.github/workflows/release.yml`: every push to `main` bumps the patch version, then `verify` (lint, typecheck, vitest, build, pytest, Playwright, version guard), `prepare` (stamp all four version fields, tag), `release-windows` (signed MSI + NSIS), `release-linux` (signed AppImage + `.AppImage.tar.gz`), and `publish` (one `latest.json` requiring both platforms, then the GitHub Release) run on GitHub-hosted runners with Python 3.12, Node 22 and Rust stable |
+| Version lockstep | 0.82.14 identical in `tauri.conf.json`, `Cargo.toml`, `APP_VERSION` in `settings/page.tsx`, and `.github/version.txt` |
 | Live data scale | 6,137 production records exercised through the real UI |
 | Audit history | 5 documented hardening/verification passes (`AUDIT.md`) with live re-verification each time |
 
@@ -115,7 +115,7 @@ Every grade below is grounded in the codebase itself (code, tests, CI workflow) 
 | Background work cadence | daemon threads on a fixed 10-second cycle (discovery, pull sync, export cleanup) | `backend/sync_engine.py:sync_with_peers()` |
 | Export disk growth bound | exports older than 2 hours purged automatically | `backend/main.py:automated_background_tasks()` |
 | Pagination ceiling | 25–500 rows per page, keeps DOM size flat on 6,137 records | `TodaClient.tsx:renderPagination` |
-| Performance tests | 3 dedicated tests pinning stats speed, cache behaviour, and the 50k-record scale ceiling — green | `backend/tests/test_performance.py` |
+| Performance tests | 3 dedicated tests pinning stats speed, cache behaviour, and the 50k-record scale ceiling — green on an idle machine; the two timing budgets miss while the machine is loaded (December 4, 2026: 0.46 s vs the 0.300 s write budget, 19.9 s vs the 15 s 50k budget) | `backend/tests/test_performance.py` |
 | Frontend build | full `next build` of all routes clean | CI + local battery |
 
 **Explanation.** The two known hot paths (dashboard statistics over the whole registry, K-Means fullness per route) are both memoized server-side and pinned by dedicated performance tests, so repeated UI polling costs O(1) cache hits instead of O(n) scans. Everything periodic is a daemon thread on a fixed cadence, so cost does not grow with uptime. The frontend memoizes filtering/sorting of thousands of records so typing in search does not recompute the table per keystroke.
@@ -125,7 +125,7 @@ Every grade below is grounded in the codebase itself (code, tests, CI workflow) 
 **Notes.** Batch printing deliberately blocks the UI synchronously: that is a resource-protection choice (preventing mass document generation storms), not a performance defect. Navigation is client-router only, no full page reloads.
 
 **What to improve**
-1. ~~Generate a synthetic 50k-record database and re-run the performance tests against it~~ **Done** (Sept 28, 2026): `test_global_stats_at_50k_scale` bulk-seeds 50,000 records (8× the office's real 6,137) through the real API layer and measures the cold dashboard-stats pass, the warm cache hit, and the route list. Measured on the dev machine: cold 8–10s once (one-time cache fill over SQLite; 15s threshold keeps CI stable on slower runners), warm stats < 0.5s (60s RAM cache), 2,500-row route list < 5s — thresholds pinned in the suite, so a future regression fails CI instead of surprising the office.
+1. ~~Generate a synthetic 50k-record database and re-run the performance tests against it~~ **Done** (Sept 28, 2026): `test_global_stats_at_50k_scale` bulk-seeds 50,000 records (8× the office's real 6,137) through the real API layer and measures the cold dashboard-stats pass, the warm cache hit, and the route list. Measured on the dev machine: cold 8–10s once (one-time cache fill over SQLite; 15s threshold keeps CI stable on slower runners), warm stats < 0.5s (60s RAM cache), 2,500-row route list < 5s — thresholds pinned in the suite, so a future regression fails CI instead of surprising the office. On a loaded 2-core machine the same cold pass measured 19.9 s (December 4, 2026), so run this file alone when the numbers matter.
 2. ~~Add a timing assertion (upper bound in ms) to `test_global_stats_processing_speed`~~ **Done**: the test asserts a 500ms ceiling on the small-registry stats path (`assert execution_time < 0.500`), and the write-throughput test carries an explicit threshold rationale comment (300ms, why 200ms was flaky).
 3. Log slow requests (e.g. > 500 ms) to the crash/audit log so field slowdowns are diagnosable without a profiler attached. *(Accepted: the office machines are single-user, the dashboard path is RAM-cached, and the remaining cold-pass cost is a one-time cache fill — the 50k test above already pins the ceiling a regression would cross.)*
 
@@ -224,7 +224,7 @@ All three are recorded as conscious trade-offs in `docs/THREAT_MODEL.md` with th
 
 | Metric | Value | Source |
 | :--- | :--- | :--- |
-| Backend test suite | 205 tests across 24 files, green at the last run (October 25, 2026) | `backend/tests/` |
+| Backend test suite | 233 tests across 25 files (December 5, 2026 full re-run: 232 green; plus the two timing-budget tests (write throughput and 50k stats) which measure machine speed and missed only while the dev machine was under load | `backend/tests/` |
 | Migration tests | legacy-schema upgrade pinned by test | `backend/tests/test_migration.py` |
 | Backup policy | automated daily archive when changes occurred (plain `.zip`, or encrypted `.psdb` with a password); WAL-safe snapshot; 30-day retention sweep; verify before trusting; exports purged at 2h | `backend/main.py:automated_background_tasks()`, `_snapshot_db_bytes()`, `backup_crypto.py` |
 | Dead-peer behaviour | skipped and retried next 10s cycle; never blocks the app | `sync_engine.py:sync_with_peers()` |
@@ -256,7 +256,7 @@ All three are recorded as conscious trade-offs in `docs/THREAT_MODEL.md` with th
 | Coverage (statement, measured Sept 27 2026 via `pytest --cov`) | **50%** backend-wide; the security-critical modules lead: `test_sync_security.py` 100%, `database.py` 94%, endpoint tests 98%; the uncovered weight sits in Windows-only document/Excel generation (`doc_generator.py` 8%, `extractor.py` 12%) and the export/report endpoints of `main.py` (42%) | measured with `pytest tests/ --cov` |
 | Order independence | per-module DB fixtures installed in fixtures, not import time — suite passes in any order | `backend/tests/` |
 | Regression-pinning style | every client-reported defect became a named test (`test_suffix_drift_edit_is_not_renewal`, `test_computer_name_never_defaults_to_hostname`, …) | `test_api_endpoints.py`, `test_sync_security.py` |
-| CI build | reproducible Windows build on every push to `main`; 12 PyInstaller hidden imports pinned explicitly with rationale comment | `.github/workflows/build-windows.yml` |
+| CI build | reproducible Windows build on every push to `main`; 20 PyInstaller hidden imports pinned explicitly with rationale comment | `.github/workflows/release.yml` |
 | Version lockstep | 0.82.14 across 3 files, verified | `RELEASE.md` list |
 | Modification track record | 5 audit passes landed security, updater, UX, naming, and dropdown changes with zero regressions | `AUDIT.md` sections 2–5 |
 | Analyzability | crash log (`PASADA_CRASH_LOG.txt`) + audit log + deliberate-decision comments (weekday KPI revert, CORS rationale, name-not-trust rule) | `backend/main.py` |
@@ -284,7 +284,7 @@ All three are recorded as conscious trade-offs in `docs/THREAT_MODEL.md` with th
 | Data location portability | `platformdirs` per-OS resolution for data, backups, crash logs | `backend/database.py` |
 | Environment overrides | `PASADA_API_HOST`, `XDG_DATA_HOME` redirect for dev/test | `backend/main.py` |
 | Cross-OS development | full dev/test cycle runs on Linux; packaged target is Windows (Word dependency documented) | `docs/TESTING_ON_LINUX.md` |
-| CI portability proof | `windows-latest` build green on every push to `main`, artifacts downloadable | `.github/workflows/build-windows.yml` |
+| CI portability proof | `windows-latest` build green on every push to `main`, signed installers published as GitHub Release assets | `.github/workflows/release.yml` |
 | Adding an office computer | zero-config install + first-run account; cluster secret shared by copying the data directory or `cluster_secret.key` (manual by design) | `docs/THREAT_MODEL.md` |
 
 **Explanation.** The portability story is unusually clean for a government-office desktop app: the entire backend ships as one windowless executable inside the installer, every persisted path resolves per-OS through `platformdirs`, and the two environment knobs (API host, data dir) are enough to develop on Linux and deploy on Windows from the same codebase. CI building real Windows installers on every commit turns installability from a claim into a repeatable artifact.

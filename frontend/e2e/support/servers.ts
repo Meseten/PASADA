@@ -12,7 +12,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join, extname, normalize } from "node:path";
+import { dirname, join, extname, normalize } from "node:path";
 import net from "node:net";
 
 const FRONTEND_DIR = join(__dirname, "..", "..");
@@ -134,11 +134,19 @@ export async function startStack(): Promise<void> {
   // and never rescues an old on-disk DB (database.py honours PASADA_DATA_DIR).
   const dataDir = join(require("node:os").tmpdir(), `pasada-e2e-${Date.now()}`);
 
+  // PASADA_E2E_BACKEND_BIN makes this harness boot the PyInstaller sidecar that
+  // ships inside the installed app instead of `uvicorn main:app`. The flows then
+  // talk to the exact executable the desktop shell spawns, so a packaged-build
+  // smoke can fail on a missing hidden import or data file that the source tree
+  // would hide.
+  const packagedBinary = process.env.PASADA_E2E_BACKEND_BIN;
   backendProc = spawn(
-    pythonExecutable(),
-    ["-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", String(API_PORT), "--log-level", "warning"],
+    packagedBinary || pythonExecutable(),
+    packagedBinary
+      ? []
+      : ["-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", String(API_PORT), "--log-level", "warning"],
     {
-      cwd: BACKEND_DIR,
+      cwd: packagedBinary ? dirname(packagedBinary) : BACKEND_DIR,
       env: {
         ...process.env,
         PASADA_DATA_DIR: dataDir,

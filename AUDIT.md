@@ -12,7 +12,7 @@ is in `../CURRENT_STATE.md`.
 |---|---|
 | Application version | 0.82.14 |
 | HTTP endpoints | 89 (41 GET, 35 POST, 10 PUT, 3 DELETE) |
-| Backend tests | 205, in 24 files |
+| Backend tests | 229 test functions (233 collected), in 25 files |
 | Frontend tests | 30 |
 | `main.py` | 5,563 lines |
 
@@ -170,7 +170,7 @@ Liveliness: dials ENERGY 1 / RHYTHM 1 / MOTION 1 are deliberate for a government
 
 Review after the office connected real Windows and Linux machines and hit
 duplicated, reverted, and role-flipped data. Every fix below has a test named
-after it in the backend suite (205 tests passing at the end of the pass). Here and
+after it in the backend suite (205 tests passing at the end of that pass; 233 today). Here and
 below, SBN means the Sangguniang Bayan Number, the franchise number the municipal
 council assigns to one tricycle slot.
 
@@ -200,7 +200,7 @@ the same table appears in `../CURRENT_STATE.md`.
 |---|---:|---|
 | Application version | 0.82.14 | `tauri.conf.json`, `Cargo.toml`, and `APP_VERSION` agree |
 | HTTP endpoints | 89 (41 GET, 35 POST, 10 PUT, 3 DELETE) | `grep -cE "^@app\.(get|post|put|delete|patch)\(" backend/main.py`; the `@app.middleware("http")` decorator is not a route and is excluded |
-| Backend test functions | 205, in 24 files | `grep -rho "def test_" backend/tests` |
+| Backend test functions | 229 test functions (233 collected), in 25 files | `grep -rho "def test_" backend/tests` |
 | Frontend unit tests | 30 | `grep -rho "\b\(it\|test\)("` over the test files |
 | `main.py` | 5,563 lines | `wc -l` |
 | `sync_engine.py` | 1,797 lines | `wc -l` |
@@ -259,3 +259,8 @@ the backup endpoints are the only new surface.
 - `test_backup_restore.py` and `test_upload_validation.py`: 7 passed, covering key
   history, wrong password, corrupt key refusal, legacy key migration, retention, and
   the PSDB1 upload path.
+- Linux packaged build (December 6, 2026): the PyInstaller sidecar was rebuilt and
+  copied into `frontend/src-tauri/backend/`, `npm run build:linux` produced the
+  AppImage, the four packaged smoke tests passed against that sidecar, and the
+  AppImage booted on Xvfb with a 1280x720 `PASADA` window, the login screen drawn,
+  and `/health` answering `{"status":"online"}`.

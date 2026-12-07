@@ -4,6 +4,7 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import { UploadCloud, Loader2, FileText, AlertTriangle, Database, CheckCircle2, XCircle, X } from "lucide-react"; 
 import { API_URL, fetchWithAuth } from "@/lib/api"; 
 import { confirmDialog } from "@/components/ui/confirm-dialog"; 
+import { useStoredFlag } from "@/lib/client-store";
 
 interface Toast {   
   id: number;   
@@ -20,8 +21,9 @@ export default function MassImport() {
   const progressInterval = useRef<NodeJS.Timeout | null>(null);   
   const [toasts, setToasts] = useState<Toast[]>([]);   
   
-  // Settings State
-  const [forceOverwrite, setForceOverwrite] = useState(false);
+  // Settings State (remembered between launches; the browser store is the
+  // single copy, so there is no mount-time read to render twice)
+  const [forceOverwrite, setForceOverwrite] = useStoredFlag("pasada_force_overwrite");
   const [dbImportMode, setDbImportMode] = useState<'merge' | 'restore'>('merge');
   // ENCRYPTED ARCHIVE (.psdb): the backup password is needed to open it. It is
   // sent as a form field, never in the URL, so it does not land in logs.
@@ -29,7 +31,10 @@ export default function MassImport() {
   
   // Encrypted archives are recognised by their PSDB1 header, not by the file
   // name: a backup renamed to .db (or .PSDB) must still ask for its password.
-  const [isEncryptedBackup, setIsEncryptedBackup] = useState(false);
+  const [encryptedBackupName, setEncryptedBackupName] = useState<string | null>(null);
+  // Only the file whose header was just checked counts: the name must still
+  // match, so a later selection never inherits an older answer.
+  const isEncryptedBackup = files.length === 1 && files[0].name === encryptedBackupName;
   const isDatabaseFile = files.length === 1 && (
     [".db", ".zip", ".psdb"].some((ext) => files[0].name.toLowerCase().endsWith(ext)) || isEncryptedBackup
   );
@@ -37,27 +42,20 @@ export default function MassImport() {
 
   useEffect(() => {
     let cancelled = false;
-    setIsEncryptedBackup(false);
     if (files.length !== 1) return;
-    files[0].slice(0, 5).arrayBuffer().then((buf) => {
+    const file = files[0];
+    file.slice(0, 5).arrayBuffer().then((buf) => {
       if (cancelled) return;
       const head = new Uint8Array(buf);
       const magic = [0x50, 0x53, 0x44, 0x42, 0x31]; // "PSDB1"
-      setIsEncryptedBackup(head.length === 5 && magic.every((b, i) => head[i] === b));
-    }).catch(() => {});
+      const isMagic = head.length === 5 && magic.every((b, i) => head[i] === b);
+      setEncryptedBackupName(isMagic ? file.name : null);
+    }).catch(() => { if (!cancelled) setEncryptedBackupName(null); });
     return () => { cancelled = true; };
   }, [files]);
 
-  useEffect(() => {
-    // Load Client-side UI preferences
-    const pref = localStorage.getItem("pasada_force_overwrite");
-    if (pref !== null) setForceOverwrite(pref === "true");
-  }, []);
-
   const handleToggleForceOverwrite = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = e.target.checked;
-    setForceOverwrite(val);
-    localStorage.setItem("pasada_force_overwrite", String(val));
+    setForceOverwrite(e.target.checked);
   };
   
   const showToast = useCallback((message: string, type: 'success' | 'error' | 'warning' = 'success') => {     
@@ -136,7 +134,7 @@ export default function MassImport() {
           try { 
             const errData = await res.json(); 
             errDetail = errData.detail || errDetail; 
-          } catch (e) {}
+          } catch {}
           stopFluidProgress();
           showToast(`Database import failed: ${errDetail}`, "error");
           setUploading(false);
@@ -189,7 +187,7 @@ export default function MassImport() {
               try { 
                 const errData = await res.json(); 
                 errDetail = errData.detail || errDetail; 
-              } catch (e) {}
+              } catch {}
               chunkErrors.push(`Chunk ${i + 1} failed (${res.status}): ${errDetail}`);
               continue;
             }

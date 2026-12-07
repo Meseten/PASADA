@@ -65,18 +65,36 @@ def _local_ipv4_addresses():
     on the office LAN on MORE THAN ONE interface (Ethernet + Wi-Fi on the
     same network is common in small offices); announcements used to go out
     the one default route only, so peers reached via the other NIC missed
-    every announcement and never learned this machine existed."""
-    try:
-        infos = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
-    except OSError:
-        return []
+    every announcement and never learned this machine existed.
+
+    psutil reads the NIC list directly, so a computer whose own name does
+    not resolve (no /etc/hosts entry, no DNS on the LAN) still reports its
+    addresses: getaddrinfo(hostname) alone returned [] there, which left
+    every broadcast list empty and LAN sync silently dead.
+    """
     found, seen = [], set()
-    for info in infos:
-        ip = info[4][0]
-        if ip.startswith("127.") or ip in seen:
-            continue
+
+    def add(ip):
+        if not ip or ip.startswith("127.") or ip in seen:
+            return
         seen.add(ip)
         found.append(ip)
+
+    try:
+        import psutil
+        for addrs in psutil.net_if_addrs().values():
+            for a in addrs:
+                if a.family == socket.AF_INET:
+                    add(a.address)
+    except Exception:
+        pass
+    if not found:
+        try:
+            infos = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+        except OSError:
+            return []
+        for info in infos:
+            add(info[4][0])
     return found
 
 
@@ -161,13 +179,47 @@ def set_computer_name(name: str):
 # crosses the network in readable form: discovery broadcasts carry an HMAC
 # signature and the pull request carries an HMAC over the request itself.
 CLUSTER_SECRET_PATH = os.path.join(BASE_DIR, "cluster_secret.key")
+
+
+def _harden_private_file(path):
+    """Make an existing secret file owner-only.
+
+    SECURITY: the cluster key signs every sync request and the pairing PEM
+    is this computer's private identity. Both used to be created with the
+    default umask (0644 on Linux), so any other account on this computer
+    could copy them and pass as this machine to the rest of the office.
+    """
+    try:
+        if os.name == "posix":
+            os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def _write_private_file(path, data, binary=False):
+    """Write a secret file with owner-only permissions from the start."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    try:
+        fd = os.open(path, flags, 0o600)
+    except OSError:
+        # Platforms without POSIX mode bits: plain write, then try to lock
+        # the file down where the OS supports it.
+        with open(path, "wb" if binary else "w") as f:
+            f.write(data)
+        _harden_private_file(path)
+        return
+    with os.fdopen(fd, "wb" if binary else "w") as f:
+        f.write(data)
+    _harden_private_file(path)
+
+
 if os.path.exists(CLUSTER_SECRET_PATH):
     with open(CLUSTER_SECRET_PATH, "r") as f:
         CLUSTER_SECRET = f.read().strip()
+    _harden_private_file(CLUSTER_SECRET_PATH)
 else:
     CLUSTER_SECRET = str(uuid.uuid4())
-    with open(CLUSTER_SECRET_PATH, "w") as f:
-        f.write(CLUSTER_SECRET)
+    _write_private_file(CLUSTER_SECRET_PATH, CLUSTER_SECRET)
 
 # =============================================================================
 # AUTO-PAIRING: a fresh install joins the office cluster BY ITSELF.
@@ -219,6 +271,7 @@ def _load_or_create_pairing_keys():
         try:
             with open(PAIRING_KEY_PATH, "rb") as f:
                 priv = serialization.load_pem_private_key(f.read(), password=None)
+            _harden_private_file(PAIRING_KEY_PATH)
             return priv, priv.public_key().public_bytes(
                 serialization.Encoding.DER,
                 serialization.PublicFormat.SubjectPublicKeyInfo)
@@ -229,8 +282,7 @@ def _load_or_create_pairing_keys():
         serialization.Encoding.PEM,
         serialization.PrivateFormat.PKCS8,
         serialization.NoEncryption())
-    with open(PAIRING_KEY_PATH, "wb") as f:
-        f.write(pem)
+    _write_private_file(PAIRING_KEY_PATH, pem, binary=True)
     return priv, priv.public_key().public_bytes(
         serialization.Encoding.DER,
         serialization.PublicFormat.SubjectPublicKeyInfo)
@@ -1005,8 +1057,7 @@ def _adopt_cluster_secret(key: str):
     signed with the matching copy, re-registers them)."""
     global CLUSTER_SECRET
     CLUSTER_SECRET = key
-    with open(CLUSTER_SECRET_PATH, "w") as f:
-        f.write(key)
+    _write_private_file(CLUSTER_SECRET_PATH, key)
     PEERS.clear()
     PEER_NAMES.clear()
     with _peer_failures_lock:
@@ -1271,6 +1322,23 @@ _LISTENER_STATE = {"bound": False, "error": None, "port": None}
 def get_listener_state():
     return dict(_LISTENER_STATE)
 
+def _reachable_address(addr, declared: str) -> str:
+    """The address a peer is actually reachable at.
+
+    A datagram that just arrived came FROM that source address, so the return
+    route works and the sender's API (bound to 0.0.0.0) answers on it. The
+    address inside the signed body is the sender's own NIC guess and can name
+    an interface no other computer can open (VPN, Docker bridge). The
+    declared address is kept only when the packet arrived over loopback
+    while naming a real LAN address: two test instances on one machine.
+    """
+    source = addr[0] if addr else ""
+    if not source:
+        return declared
+    if source.startswith("127.") and declared and not declared.startswith("127."):
+        return declared
+    return source
+
 def listen_for_peers():
     # LAB OVERRIDE: pin the listener to one loopback NIC so two instances on
     # one PC do not fight over one wildcard socket.
@@ -1312,6 +1380,9 @@ def listen_for_peers():
                     offer = parse_offer_payload(data, local_ip)
                     if offer:
                         peer_ip, peer_pub, name = offer
+                        # The challenge goes back to the address the offer
+                        # really came from, not the sender's NIC guess.
+                        peer_ip = _reachable_address(addr, peer_ip)
                         _handle_offer(peer_ip, peer_pub, name, local_ip)
                 continue
             if data.startswith(b"PASADA_JOINBLOB:"):
@@ -1319,6 +1390,9 @@ def listen_for_peers():
                     opened = parse_join_challenge(data, local_ip)
                     if opened:
                         joiner_ip, joiner_pub, body = opened
+                        # Same rule: the encrypted key goes to the address
+                        # that just reached this machine.
+                        joiner_ip = _reachable_address(addr, joiner_ip)
                         _log_sync_throttled(f"challenge:{joiner_ip}",
                                             f"pairing challenge received from {joiner_ip} "
                                             "(it wants the office cluster key).")
@@ -1357,6 +1431,7 @@ def listen_for_peers():
                 opened = parse_pin_join(data)
                 if opened:
                     joiner_ip, joiner_salt, joiner_ct, joiner_name = opened
+                    joiner_ip = _reachable_address(addr, joiner_ip)
                     reply = _pin_join_pending_pin(joiner_ip, joiner_name,
                                                   joiner_salt, joiner_ct)
                     if reply:
@@ -1377,6 +1452,15 @@ def listen_for_peers():
             # (and register the sender, exactly as a discovery would).
             nudge_ip = parse_nudge_payload(data, local_ip)
             if nudge_ip is not None:
+                # REACHABLE ADDRESS: a packet that just arrived proves its
+                # source address reaches this machine and that the reverse
+                # route exists. Register that address instead of the one
+                # inside the signed body: get_local_ip() names ONE interface,
+                # and a laptop carrying a VPN or a Docker adapter can name an
+                # address no office computer can open. Every pull to it then
+                # failed, so the Connections card said "not syncing" while
+                # discovery itself was healthy.
+                nudge_ip = _reachable_address(addr, nudge_ip)
                 if nudge_ip not in PEERS:
                     PEERS.add(nudge_ip)
                 _mark_peer_seen(nudge_ip)
@@ -1385,6 +1469,9 @@ def listen_for_peers():
             result = parse_discovery_payload(data, local_ip)
             if result:
                 peer_ip, name = result
+                # Same rule as the nudge above: the sender's real address,
+                # not the one its NIC guess put in the body.
+                peer_ip = _reachable_address(addr, peer_ip)
                 if peer_ip not in PEERS:
                     PEERS.add(peer_ip)
                 # Always refresh the name: the office may rename a machine.

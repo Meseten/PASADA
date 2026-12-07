@@ -9,13 +9,25 @@ passlib
 # (3.2.0 has no Windows wheels and would fail the cloud build)
 bcrypt==4.0.1
 pydantic
-python-multipart
+# python-multipart below 0.0.18 accepted an unbounded multipart boundary
+# (CVE-2024-53981), letting one request exhaust memory.
+python-multipart>=0.0.20
 requests
 scikit-learn
 pytz
-python-jose[cryptography]
+# python-jose below 3.4.0 accepted a token whose signature header names a
+# key type the caller controls (CVE-2024-33663) and could be stalled by a
+# huge JWE header (CVE-2024-33664). Both are fixed in 3.4.0.
+python-jose[cryptography]>=3.5.0
+# Starlette below 0.40.0 read an unbounded multipart boundary from
+# multipart/form-data, which is exactly what the upload endpoints accept
+# (CVE-2024-47874). FastAPI pulls Starlette in, so the floor is stated
+# here instead of being left to chance.
+starlette>=0.40.0
 platformdirs
-pypdf
+# pypdf below 3.17.0 looped forever on a malformed cross-reference table
+# (CVE-2023-36464). Uploaded PDFs are parsed on this path.
+pypdf>=6.18.1
 psutil
 numpy<2
 pyinstaller

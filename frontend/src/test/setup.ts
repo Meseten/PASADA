@@ -6,6 +6,8 @@ class ResizeObserverStub {
   unobserve() {}
   disconnect() {}
 }
-if (typeof (globalThis as any).ResizeObserver === "undefined") {
-  ;(globalThis as any).ResizeObserver = ResizeObserverStub
+type GlobalsWithResizeObserver = typeof globalThis & { ResizeObserver?: unknown };
+const globals = globalThis as GlobalsWithResizeObserver;
+if (typeof globals.ResizeObserver === "undefined") {
+  globals.ResizeObserver = ResizeObserverStub;
 }

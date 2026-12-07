@@ -1,15 +1,16 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff, Loader2, Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { API_URL, describeAuthError } from "@/lib/api";
+import { useMounted } from "@/lib/client-store";
 
 function ThemeToggle() {
     const { theme, setTheme } = useTheme();
-    const [mounted, setMounted] = useState(false);
-    useEffect(() => setMounted(true), []);
+    const mounted = useMounted();
     if (!mounted) return <div className="absolute top-6 right-6 w-10 h-10" />;
     // Same position and status semantics as the login page's toggle: an
     // absolutely-positioned 40px circle. WebView2 on older Windows 10 builds
@@ -36,16 +37,15 @@ export default function Signup() {
     const router = useRouter();
     const [firstName, setFirstName] = useState("");
     const [lastName, setLastName] = useState("");
-    const [username, setUsername] = useState("");
+    // The username is the full name, built as the two name fields change
+    // (the field is read-only, so there is no separate state to keep).
+    const username = `${firstName.trim()} ${lastName.trim()}`.trim();
     const [password, setPassword] = useState("");
     const [confirmPassword, setConfirmPassword] = useState("");
     const [showPassword, setShowPassword] = useState(false);
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
     const [serverReady, setServerReady] = useState(false);
-
-    // DIAGNOSTIC STATE
-    const [connError, setConnError] = useState("");
 
     // Wait clock on the Connecting panel: same rationale as the login page.
     // The backend can legitimately take minutes on its first boot; a bare
@@ -59,33 +59,24 @@ export default function Signup() {
     }, [serverReady]);
 
     useEffect(() => {
-        let interval: NodeJS.Timeout;
+        let ready = false;
         const checkServer = async () => {
             try {
                 // FIX: Match the login page's health probe to unblock the UI
                 const res = await fetch(`${API_URL}/health?_t=${Date.now()}`, { method: "GET", cache: "no-store" });
                 if (res.ok) {
                     setServerReady(true);
-                    setConnError("");
-                    clearInterval(interval);
-                } else {
-                    setConnError(`Server returned status: ${res.status}`);
+                    ready = true;
                 }
-            } catch (e: any) {
+            } catch {
                 setServerReady(false);
-                setConnError(e.message || String(e));
             }
         };
         
-        checkServer();
-        interval = setInterval(checkServer, 1500);
-        return () => clearInterval(interval);
+        void checkServer();
+        const timer = setInterval(() => { if (!ready) void checkServer(); }, 1500);
+        return () => clearInterval(timer);
     }, []);
-
-    useEffect(() => {
-        const autoGen = `${firstName.trim()} ${lastName.trim()}`.trim();
-        setUsername(autoGen);
-    }, [firstName, lastName]);
 
     const handleSignup = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -136,7 +127,7 @@ export default function Signup() {
             <ThemeToggle />
             <div className="max-w-md w-full bg-card border border-border p-8 rounded-2xl shadow-xl">
                 <div className="flex flex-col items-center mb-8">
-                    <img src="/TFRU.png" alt="TFRU Logo" className="w-20 h-20 object-contain mb-2 rounded-full shadow-md border border-border bg-white" />
+                    <Image src="/TFRU.png" alt="TFRU Logo" width={80} height={80} priority className="w-20 h-20 object-contain mb-2 rounded-full shadow-md border border-border bg-white" />
                     <h1 className="text-3xl font-black tracking-tight text-slate-900 dark:text-white">PASADA</h1>
                     <p className="text-muted-foreground mt-1 text-sm font-medium">Register New Account</p>
                 </div>

@@ -37,6 +37,8 @@ The security posture relies on these realities:
 | Replay | Nonce caches on pull and discovery; 5-minute freshness window | `test_sync_security.py` |
 | Address binding | Signature covers the peer IP the request is addressed to; wrong-address fails closed | `test_sync_security.py` |
 | Brute force | 5 failed logins lock the account 15 minutes; lock persists across backend restart via the `login_lockouts` table | `test_login_lockout_persists_across_restart` |
+| Sign-in reach | `/token`, `/signup`, `/signup/open`, `/login/hint`, `/recovery/questions`, `/recovery/reset` answer only loopback (127.0.0.0/8, ::1); any other address gets 403 | `test_local_only_auth.py` |
+| Registry on disk | Data folder 0700; SQLite file, WAL/SHM, JWT key, cluster secret, pairing key, crash log, exports 0600 (process umask 0077 on POSIX) | manual `stat` run on a fresh data folder (2026-12-04) |
 | Password storage | bcrypt everywhere; hashes are shared only inside the HMAC-signed cluster so accounts roam between office computers; security-answer hashes never leave the machine that set them | `test_user_management.py` |
 | Browser attacks | CORS allowlist (`tauri://localhost`, localhost dev); no wildcard | middleware in `main.py` |
 | Excel formula injection | `escape_excel()` prefixes `= + - @ \t \r` with `'` on every export | Threat 3 below |
@@ -56,7 +58,10 @@ franchise data.
 
 **Mitigation.** The API binds to all interfaces so peer sync works without a
 central administrator, but the only LAN-reachable data surface is the sync
-pull endpoint. Every pull must carry a fresh HMAC signature over the
+pull endpoint: sign-in, first-run registration, the login hint, and the two
+recovery calls are answered only to the app window on this computer
+(loopback), so the LAN cannot guess passwords, probe which accounts exist,
+or claim the first-run account. Every pull must carry a fresh HMAC signature over the
 addressed host, a timestamp, and a one-time nonce, made with the shared
 cluster secret that never crosses the network. Stale signatures, reused
 nonces, and signatures over wrong addresses all fail closed. CORS is a strict

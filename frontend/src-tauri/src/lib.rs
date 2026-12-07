@@ -355,6 +355,18 @@ fn launch_backend(app: &tauri::AppHandle, dir: PathBuf, state: &BackendState) {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]pub fn run() {
+    // WebKitGTK 2.52 (the version newer Linux distributions ship) can open
+    // a black window on some machines because of its DMA-BUF renderer. The
+    // GL renderer draws the same UI without pinning an old system library,
+    // so this single file keeps working on a fresh computer. An explicit
+    // choice by the user is respected.
+    #[cfg(target_os = "linux")]
+    {
+        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_log::Builder::new().build())
         // Prevents the user from opening PASADA twice and crashing the ports

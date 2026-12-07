@@ -1,6 +1,7 @@
 "use client"
 import "./globals.css"
 import Link from "next/link"
+import Image from "next/image"
 import { usePathname, useRouter } from "next/navigation"
 import { ThemeProvider, useTheme } from "next-themes"
 import { useEffect, useState, useCallback, useRef } from "react"
@@ -17,7 +18,6 @@ import {
   Map, 
   Pin, 
   Trash2, 
-  Lock, 
   Unlock, 
   AlertTriangle, 
   ShieldCheck, 
@@ -35,14 +35,29 @@ import { Input } from "@/components/ui/input"
 import { ConfirmDialogHost, confirmDialog } from "@/components/ui/confirm-dialog"
 import { API_URL, fetchWithAuth, clearAuthAndRedirect } from "@/lib/api"
 import { startTour, stopTour } from "@/lib/tutorial"
+import {
+  useMounted,
+  useOnlineStatus,
+  useSessionFlag,
+  useStoredJson,
+  useStoredString,
+} from "@/lib/client-store"
+
+function parseRouteList(raw: string): string[] {
+  const parsed: unknown = JSON.parse(raw)
+  return Array.isArray(parsed) && parsed.every((r) => typeof r === "string") ? parsed : []
+}
+
+function parsePinnedRoutes(raw: string): string[] {
+  return parseRouteList(raw)
+}
 
 // THEME STATUS: the button always shows which mode is ON right now (sun = Light
 // Mode ON, moon = Dark Mode ON), with a matching tooltip and aria-label. The
 // title mirrors the tooltip for native hover outside the webview.
 function ThemeToggle() {
   const { theme, setTheme } = useTheme()
-  const [mounted, setMounted] = useState(false)
-  useEffect(() => setMounted(true), [])
+  const mounted = useMounted()
   if (!mounted) return <div className="w-8 h-8" />
   const isDark = theme === "dark"
   const tooltip = isDark
@@ -112,18 +127,46 @@ const RouteItem = ({ route, isPinned, pathname, togglePin, deleteRoute, showDele
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
   const router = useRouter()
-  const [mounted, setMounted] = useState(false)
-  const [activeRoutes, setActiveRoutes] = useState<string[]>([])
-  const [pinnedRoutes, setPinnedRoutes] = useState<string[]>([])
+
+  // A 401 from any call (fetchWithAuth) clears the stored sign-in and fires
+  // this event, so the window lands on the login page instead of leaving
+  // the beaten page half-loaded.
+  useEffect(() => {
+    const onExpired = () => { router.replace("/") }
+    window.addEventListener("pasada:auth-expired", onExpired)
+    return () => window.removeEventListener("pasada:auth-expired", onExpired)
+  }, [router])
+  // Trailing-slash-proof: the static export serves "/signup/" (trailingSlash
+  // in next.config), so the raw compare flipped false mid-navigation and the
+  // sidebar flashed around the login/register card (the reported "jumping").
+  // Declared BEFORE every effect that reads it.
+  const normAuthPath = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname
+  const isAuthPage = normAuthPath === "/" || normAuthPath === "/signup"
+
+  const [liveRoutes, setActiveRoutes] = useState<string[]>([])
+  // The list from the last successful fetch paints immediately on open, and
+  // the live list replaces it once the engine answers (the same
+  // localStorage entry the fetch refreshes for the next launch).
+  const [cachedRoutes] = useStoredJson<string[]>("pasada_routes_cache", [], parseRouteList)
+  const activeRoutes = liveRoutes.length ? liveRoutes : cachedRoutes
+  const [pinnedRoutes, setPinnedRoutes] = useStoredJson<string[]>("pasada_pinned_routes", [], parsePinnedRoutes)
   const [routeSearch, setRouteSearch] = useState("")
   const [globalSearch, setGlobalSearch] = useState("")
-  const [userName, setUserName] = useState("System User")
-  const [userRole, setUserRole] = useState("Clerk")
+  const userName = useStoredString(["pasada_full_name", "full_name"], "System User")[0]
+  const userRole = useStoredString(["pasada_role"], "Clerk")[0]
   // ADMIN SETUP LINK: a clerk in an office with NO Admin at all still needs a
   // visible way into /admin, which then shows the one-time setup panel. The
   // server decides (see the effect below); it turns off once an Admin exists.
   const [adminSetupNeeded, setAdminSetupNeeded] = useState(false)
-  const [isNetworkOnline, setIsNetworkOnline] = useState(true)
+  const isNetworkOnline = useOnlineStatus()
+  const sessionToken = useStoredString(["token", "pasada_token"], "")[0]
+  const savedPin = useStoredString(["pasada_pin"], "")[0]
+  const [pinUnlocked, setPinUnlocked] = useSessionFlag("pasada_pin_unlocked")
+  // PIN LOCK: a saved PIN locks the window until it is entered, and an
+  // unlocked session (this window) keeps it open.
+  const isLocked = sessionToken !== "" && savedPin !== "" && !pinUnlocked
+  const showAdminSetup = adminSetupNeeded && sessionToken !== "" && userRole !== "Admin"
+
   // Set once the account name is known: the LAN broadcast name IS the
   // account name, so other computers show WHO uses this machine, not a
   // PC label. Cleared on logout alongside the session.
@@ -135,8 +178,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   // focuses its own search box instead).
   const globalSearchRef = useRef<HTMLInputElement>(null)
 
-  // PIN Lock State
-  const [isLocked, setIsLocked] = useState(false)
+  // PIN Lock Input State (whether the window is locked is derived from the
+  // saved PIN and the unlocked session, above).
   const [pinInput, setPinInput] = useState("")
   const [pinError, setPinError] = useState("")
 
@@ -193,9 +236,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   // request is authenticated, so a name can only ever be set by someone who
   // is signed in on this machine.
   useEffect(() => {
-    if (normAuthPath === "/" || normAuthPath === "/signup") return
-    const token = localStorage.getItem("token") || localStorage.getItem("pasada_token")
-    if (!token || !userName || userName === "System User") return
+    if (isAuthPage) return
+    if (!sessionToken || !userName || userName === "System User") return
     if (nameSyncedForUser === userName) return
     let cancelled = false
     fetchWithAuth(`${API_URL}/system/computer-name`, {
@@ -207,62 +249,57 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       .then(data => { if (!cancelled && data?.name) setNameSyncedForUser(userName) })
       .catch(() => {})
     return () => { cancelled = true }
-  }, [userName, pathname, nameSyncedForUser])
+  }, [userName, pathname, nameSyncedForUser, isAuthPage, sessionToken])
 
-  const fetchRoutes = useCallback(async () => {
+  // Named so the retry below can call itself without referencing a const
+  // that is still being initialized (react-hooks/immutability).
+  const fetchRoutes = useCallback(async function loadRoutes(attempt = 0): Promise<void> {
     try {
       const res = await fetchWithAuth(`${API_URL}/stats/global`)
       if (res.ok) {
         const data = await res.json()
-        const routes = data.route_breakdown.map((r: any) => r.route)
-        // Strictly compare to avoid re-rendering and changing the array reference if identical
-        setActiveRoutes(prev => (prev.length === routes.length && prev.every((r, i) => r === routes[i]) ? prev : routes))
+        const routes: string[] = (data.route_breakdown || []).map((r: { route: string }) => r.route)
+        if (routes.length) {
+          // Keep the list for the next launch, so the sidebar paints the
+          // TODA lines before the engine has answered.
+          try { localStorage.setItem("pasada_routes_cache", JSON.stringify(routes)) } catch {}
+          // Strictly compare to avoid re-rendering and changing the array
+          // reference if identical.
+          setActiveRoutes(prev => (prev.length === routes.length && prev.every((r, i) => r === routes[i]) ? prev : routes))
+        }
+        return
       }
-    } catch (e) {
-      console.error("Sidebar route fetch failed")
+      // Not signed in or not allowed: retrying cannot help.
+      if (res.status === 401 || res.status === 403) return
+    } catch {
+      /* the engine is still opening its port while the window is up */
+    }
+    // FIRST-OPEN BUG: the engine needs a few seconds to bind its port after
+    // the window appears. This used to fail ONCE and leave the TODA list
+    // empty until the clerk clicked another page. Retry quietly instead.
+    if (attempt < 12) {
+      setTimeout(() => { void loadRoutes(attempt + 1) }, Math.min(250 * (attempt + 1), 2000))
     }
   }, [])
 
-  // INITIAL MOUNT ONLY: Evaluate PIN lock status independently of pathname changes
   useEffect(() => {
-    const token = localStorage.getItem("token") || localStorage.getItem("pasada_token");
-    const savedPin = localStorage.getItem("pasada_pin");
-    const isUnlocked = sessionStorage.getItem("pasada_pin_unlocked");
-    
-    if (token && savedPin && !isUnlocked) {
-      setIsLocked(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    requestAnimationFrame(() => setMounted(true))
-    
-    setIsNetworkOnline(navigator.onLine)
-    const handleOnline = () => setIsNetworkOnline(true)
-    const handleOffline = () => setIsNetworkOnline(false)
+    const handleOnline = () => { fetchRoutes() }
+    // DOM listeners always pass the event object, so wrap the route loader
+    // rather than handing it in directly and getting the Event as `attempt`.
+    const handleImported = () => { fetchRoutes() }
+    const handleFocus = () => { fetchRoutes() }
     window.addEventListener('online', handleOnline)
-    window.addEventListener('offline', handleOffline)
-    
-    const storedName = localStorage.getItem("pasada_full_name") || localStorage.getItem("full_name")
-    const storedRole = localStorage.getItem("pasada_role")
-    const storedPinned = localStorage.getItem("pasada_pinned_routes")
-    
-    if (storedName) setUserName(storedName)
-    if (storedRole) setUserRole(storedRole)
-    if (storedPinned) setPinnedRoutes(JSON.parse(storedPinned))
-    
-    if (normAuthPath !== "/" && normAuthPath !== "/signup") {
-      fetchRoutes()
-    }
-    
-    window.addEventListener('toda_imported', fetchRoutes)
-    
+    window.addEventListener('toda_imported', handleImported)
+    // Returning to the window is when a changed list is noticed; refreshing
+    // there avoids re-fetching the whole stats payload on every click.
+    window.addEventListener('focus', handleFocus)
+
     return () => {
-      window.removeEventListener('toda_imported', fetchRoutes)
       window.removeEventListener('online', handleOnline)
-      window.removeEventListener('offline', handleOffline)
+      window.removeEventListener('toda_imported', handleImported)
+      window.removeEventListener('focus', handleFocus)
     }
-  }, [pathname, fetchRoutes])
+  }, [fetchRoutes])
 
   // ADMIN SETUP LINK: ask the SERVER (not localStorage) whether the office
   // still lacks an Admin, because a stored role can be stale after accounts
@@ -272,26 +309,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   // for stored Admins; re-asked on navigation so the link disappears as soon
   // as an Admin exists.
   useEffect(() => {
-    // Trailing-slash-proof auth-page check (same rule as isAuthPage below;
-    // inlined here because that const is declared further down).
-    const norm = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname
-    if (norm === "/" || norm === "/signup") return
-    const token = localStorage.getItem("token") || localStorage.getItem("pasada_token")
-    if (!token) {
-      setAdminSetupNeeded(false)
-      return
-    }
-    if (localStorage.getItem("pasada_role") === "Admin") {
-      setAdminSetupNeeded(false)
-      return
-    }
+    if (isAuthPage || !sessionToken || userRole === "Admin") return
     let cancelled = false
     fetchWithAuth(`${API_URL}/admin/needed`)
       .then(res => (res.ok ? res.json() : null))
       .then(data => { if (!cancelled && data) setAdminSetupNeeded(!!data.needed) })
       .catch(() => {})
     return () => { cancelled = true }
-  }, [pathname, userRole])
+  }, [isAuthPage, sessionToken, userRole])
 
   // PERSIST SIDEBAR SCROLL POSITION
   useEffect(() => {
@@ -339,15 +364,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         const hashHex = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
         
         if (hashHex === localStorage.getItem("pasada_pin")) {
-            setIsLocked(false);
-            sessionStorage.setItem("pasada_pin_unlocked", "true");
+            setPinUnlocked(true);
             setPinError("");
             setPinInput("");
         } else {
             setPinError("Incorrect PIN.");
             setPinInput("");
         }
-    } catch(e) {
+    } catch {
         setPinError("Security verification error.");
     }
   };
@@ -362,7 +386,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         updated.push(route);
     }
     setPinnedRoutes(updated);
-    localStorage.setItem("pasada_pinned_routes", JSON.stringify(updated));
   };
 
   const deleteRoute = async (e: React.MouseEvent, route: string) => {
@@ -411,9 +434,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 return;
             }
             if (pinnedRoutes.includes(route)) {
-                const updatedPins = pinnedRoutes.filter(r => r !== route);
-                setPinnedRoutes(updatedPins);
-                localStorage.setItem("pasada_pinned_routes", JSON.stringify(updatedPins));
+                setPinnedRoutes(pinnedRoutes.filter(r => r !== route));
             }
             await confirmDialog({ mode: "alert", title: "Line deleted", message: `Route ${route} and every record on it were deleted.` });
             fetchRoutes();
@@ -424,20 +445,22 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         } else {
             await confirmDialog({ mode: "alert", title: "Delete failed", message: typeof body.detail === "string" && body.detail ? body.detail : `Route ${route} could not be deleted.` });
         }
-    } catch (error) {
+    } catch {
         await confirmDialog({ mode: "alert", title: "Network error", message: "The PASADA service did not answer, so the route was not deleted." });
     }
   };
 
-  // Trailing-slash-proof: the static export serves "/signup/" (trailingSlash
-  // in next.config), so the raw compare flipped false mid-navigation and the
-  // sidebar flashed around the login/register card (the reported "jumping").
-  // Declared BEFORE the effects that read it.
-  const normAuthPath = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname
-  const isAuthPage = normAuthPath === "/" || normAuthPath === "/signup"
+  // LOAD THE TODA LIST WHEN THE OFFICE IS SIGNED IN: runs at first open (a
+  // remembered session) and again after signing in, and never on the login
+  // card. It replaces the old per-navigation fetch, which re-downloaded the
+  // whole stats payload on every single click.
+  useEffect(() => {
+    if (isAuthPage) return
+    fetchRoutes()
+  }, [isAuthPage, fetchRoutes])
 
   // Restore keyboard shortcuts the earlier edit removed.
-  const onGlobalKey = (e: KeyboardEvent) => {
+  const onGlobalKey = useCallback((e: KeyboardEvent) => {
     if (isAuthPage) return
     const ae = document.activeElement as HTMLElement | null
     const isTyping = !!ae && (
@@ -456,11 +479,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         router.push(["/dashboard", "/logs", "/import", "/inactive", "/settings"][idx])
       }
     }
-  }
+  }, [isAuthPage, pathname, router])
   useEffect(() => {
     window.addEventListener("keydown", onGlobalKey)
     return () => window.removeEventListener("keydown", onGlobalKey)
-  }, [isAuthPage, router])
+  }, [onGlobalKey])
 
   // First-run tutorial: runs once per device, right after login, and can be
   // replayed from Settings. Only starts when a token already exists, so the
@@ -623,11 +646,15 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           {isAuthPage ? (
             children
           ) : (
-            <div className="flex h-screen overflow-hidden bg-background">
-              <aside className="w-60 min-w-52 border-r bg-card hidden md:flex flex-col">
+            /* h-dvh, not h-screen: the visible window height, so the footer
+               (and the Log out button) never falls below the window edge. */
+            <div className="flex h-dvh overflow-hidden bg-background">
+              {/* The window cannot go below 1024 px (src-tauri/tauri.conf.json),
+                  so this sidebar is always on screen: no phone layout. */}
+              <aside className="flex w-60 min-w-52 flex-col border-r bg-card">
                 <div className="px-4 py-5 flex justify-between items-center border-b border-border">
                   <div className="flex items-center gap-3">
-                    <img src="/TFRU.png" alt="TFRU" className="w-9 h-9 rounded-full shadow-sm border border-border" />
+                    <Image src="/TFRU.png" alt="TFRU" width={36} height={36} priority className="w-9 h-9 rounded-full shadow-sm border border-border" />
                     <div className="text-2xl font-black tracking-tight text-slate-900 dark:text-white">PASADA</div>
                   </div>
                   <ThemeToggle />
@@ -671,7 +698,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                       panel). A clerk who guesses the URL in an office that
                       already has an Admin still gets a refusal screen, and
                       the API enforces the same rule server-side. */}
-                  {(userRole === "Admin" || adminSetupNeeded) && (
+                  {(userRole === "Admin" || showAdminSetup) && (
                     <Link prefetch={false} href="/admin" aria-current={normPath === '/admin' ? 'page' : undefined} className={`flex items-center rounded-md px-3 py-2 text-sm font-bold transition-colors ${normPath === '/admin' ? 'bg-blue-100/70 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 border-l-4 border-blue-600 shadow-sm' : 'text-slate-700 dark:text-slate-300 hover:bg-accent hover:text-slate-900 dark:hover:text-white'}`}>
                       <ShieldCheck className="mr-2 h-4 w-4" /> Admin Console
                     </Link>

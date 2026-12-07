@@ -85,6 +85,32 @@ def test_pull_signature_rejects_wrong_secret():
     assert _verify_pull_signature(ts, nonce, sig) is False
 
 
+def test_pull_signature_accepts_the_addressed_host():
+    # get_local_ip() names ONE interface. A machine whose guess is a VPN or
+    # Docker address (no peer can open it) still holds the real NIC: the pull
+    # its peer correctly addressed carries that address in the Host header,
+    # and the signature over it must verify.
+    ts = str(int(time.time()))
+    nonce = "addressed-host-nonce"
+    import hmac as _hmac
+    import hashlib as _hashlib
+    body = f"PULL:198.51.100.9:{ts}:{nonce}".encode()
+    sig = _hmac.new(sync_engine.CLUSTER_SECRET.encode(), body, _hashlib.sha256).hexdigest()
+    assert _verify_pull_signature(ts, nonce, sig, "198.51.100.9") is True
+
+
+def test_addressed_host_still_fails_with_a_wrong_secret():
+    # The Host header only says WHERE to check the HMAC; the cluster secret
+    # still decides who is trusted.
+    ts = str(int(time.time()))
+    nonce = "addressed-host-wrong-secret"
+    import hmac as _hmac
+    import hashlib as _hashlib
+    body = f"PULL:198.51.100.9:{ts}:{nonce}".encode()
+    sig = _hmac.new(b"not-the-secret", body, _hashlib.sha256).hexdigest()
+    assert _verify_pull_signature(ts, nonce, sig, "198.51.100.9") is False
+
+
 def test_pull_signature_rejects_replay():
     import hmac as _hmac
     import hashlib as _hashlib

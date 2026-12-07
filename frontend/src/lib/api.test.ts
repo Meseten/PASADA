@@ -41,16 +41,20 @@ describe('API Library', () => {
     });
 
     describe('fetchWithAuth', () => {
-        it('intercepts 401 and redirects', async () => {
-            (global.fetch as any).mockResolvedValueOnce({ status: 401 });
+        it('intercepts 401 and asks the app shell to show the login page', async () => {
+            const expired = vi.fn();
+            window.addEventListener('pasada:auth-expired', expired);
+            vi.mocked(global.fetch).mockResolvedValueOnce({ status: 401 } as Response);
             
             await expect(fetchWithAuth('/test')).rejects.toThrow('Session expired. Please log in again.');
-            expect(window.location.href).toBe('/');
+            expect(expired).toHaveBeenCalledTimes(1);
+            expect(localStorage.getItem('token')).toBeNull();
+            window.removeEventListener('pasada:auth-expired', expired);
         });
 
         it('returns response successfully on 200', async () => {
             const mockResponse = { status: 200, json: () => Promise.resolve({ data: 'ok' }) };
-            (global.fetch as any).mockResolvedValueOnce(mockResponse);
+            vi.mocked(global.fetch).mockResolvedValueOnce(mockResponse as unknown as Response);
 
             const res = await fetchWithAuth('/test');
             expect(res.status).toBe(200);

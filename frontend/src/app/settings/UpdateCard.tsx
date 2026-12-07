@@ -2,10 +2,11 @@
 
 import { useState, useEffect } from "react"
 import { invoke } from "@tauri-apps/api/core"
-import { RefreshCw, Download, CheckCircle2, XCircle, Loader2, Clock, GraduationCap, PlayCircle, ShieldCheck, Info, ArrowUpCircle, WifiOff } from "lucide-react"
+import { RefreshCw, Download, CheckCircle2, XCircle, Loader2, Clock, GraduationCap, PlayCircle, ShieldCheck, ArrowUpCircle, WifiOff } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { startTour } from "@/lib/tutorial"
+import { useStoredString } from "@/lib/client-store"
 
 type UpdatePhase = "idle" | "checking" | "upToDate" | "available" | "downloading" | "restarting" | "error"
 type CheckSchedule = "off" | "daily" | "weekly"
@@ -27,11 +28,12 @@ const IDLE_INSTALL_MS = 5 * 60 * 1000
 // office, so each known cause gets one friendly line instead.
 function explainError(raw: string): string {
   const r = raw.toLowerCase()
-  // NON-WINDOWS BUILD, NO PUBLISHED PACKAGE: the releases manifest
-  // (latest.json) currently only carries a windows-x86_64 entry. On Linux the
-  // updater loads the manifest fine but finds no package for this OS and
-  // fails with a "platform ... not found" style error. Say that plainly
-  // instead of blaming the connection, which sent people in circles.
+  // NO PACKAGE FOR THIS OS: latest.json normally carries windows-x86_64 and
+  // linux-x86_64 (the release workflow refuses to publish without both), but
+  // an older release or a hand-made one may only cover one platform. The
+  // updater then loads the manifest fine and fails with a "platform ... not
+  // found" style error. Say that plainly instead of blaming the connection,
+  // which sent people in circles.
   if (r.includes("platform") || r.includes("not supported on this operating")) {
     return "No update package has been published for this operating system yet, so PASADA cannot update itself here. Download the newest installer from the official GitHub releases page instead."
   }
@@ -59,40 +61,26 @@ const SCHEDULE_MS: Record<Exclude<CheckSchedule, "off">, number> = {
 }
 
 function useCheckSchedule() {
-  const [mode, setMode] = useState<CheckSchedule>("off")
-  const [lastChecked, setLastChecked] = useState<number | null>(null)
-  useEffect(() => {
-    const stored = localStorage.getItem("pasada_update_check")
-    setMode(stored === "daily" || stored === "weekly" ? stored : "off")
-    const raw = Number(localStorage.getItem("pasada_update_last_check") || 0)
-    setLastChecked(raw > 0 ? raw : null)
-  }, [])
+  const [storedMode, setStoredMode] = useStoredString(["pasada_update_check"], "")
+  const mode: CheckSchedule = storedMode === "daily" || storedMode === "weekly" ? storedMode : "off"
+  const [storedChecked, setStoredChecked] = useStoredString(["pasada_update_last_check"], "")
+  const raw = Number(storedChecked || 0)
+  const lastChecked = raw > 0 ? raw : null
   const set = (next: CheckSchedule) => {
-    setMode(next)
-    if (next === "off") {
-      localStorage.removeItem("pasada_update_check")
-    } else {
-      localStorage.setItem("pasada_update_check", next)
-    }
+    setStoredMode(next === "off" ? "" : next)
   }
   const markChecked = () => {
-    const now = Date.now()
-    localStorage.setItem("pasada_update_last_check", String(now))
-    setLastChecked(now)
+    setStoredChecked(String(Date.now()))
   }
   return { mode, set, lastChecked, markChecked }
 }
 
 // Install preference, also stored on this device.
 function useInstallPreference() {
-  const [pref, setPref] = useState<InstallPreference>("ask")
-  useEffect(() => {
-    const stored = localStorage.getItem("pasada_update_install")
-    setPref(stored === "ready" || stored === "idle" ? stored : "ask")
-  }, [])
+  const [stored, setStored] = useStoredString(["pasada_update_install"], "")
+  const pref: InstallPreference = stored === "ready" || stored === "idle" ? stored : "ask"
   const set = (next: InstallPreference) => {
-    setPref(next)
-    localStorage.setItem("pasada_update_install", next)
+    setStored(next)
   }
   return { pref, set }
 }
@@ -162,9 +150,13 @@ export default function UpdateCard({ appVersion }: { appVersion: string }) {
     if (installPref === "ask" || phase !== "available" || !newVersion) return
     if (preparing || prepared) return
     let cancelled = false
-    setPreparing(true)
-    setPrepareNote("")
-    invoke<number>("prepare_app_update")
+    // The busy flag and note are set from a callback, not straight in the
+    // effect body, which would render twice on every open.
+    Promise.resolve()
+      .then(() => {
+        if (!cancelled) { setPreparing(true); setPrepareNote("") }
+        return invoke<number>("prepare_app_update")
+      })
       .then(() => { if (!cancelled) { setPrepared(true) } })
       .catch(() => { if (!cancelled) { setPrepareNote("Could not get it ready in the background. Installing will download it when you click.") } })
       .finally(() => { if (!cancelled) { setPreparing(false) } })
@@ -179,7 +171,9 @@ export default function UpdateCard({ appVersion }: { appVersion: string }) {
     if (autoCheck === "off" || !isTauri) return
     const interval = SCHEDULE_MS[autoCheck]
     if (lastChecked && Date.now() - lastChecked < interval) return
-    runCheck(true)
+    let cancelled = false
+    const kick = setTimeout(() => { if (!cancelled) void runCheck(true) }, 0)
+    return () => { cancelled = true; clearTimeout(kick) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoCheck])
 
@@ -219,7 +213,8 @@ export default function UpdateCard({ appVersion }: { appVersion: string }) {
     if (!isTauri) return
     if (installPref !== "ready" || phase !== "available" || !newVersion || busy) return
     if (!prepared) return
-    handleInstall()
+    const id = setTimeout(() => { handleInstall() }, 0)
+    return () => clearTimeout(id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [installPref, phase, newVersion, prepared, busy])
 

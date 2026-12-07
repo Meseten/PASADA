@@ -12,7 +12,6 @@
 
 from database import SessionLocal, RouteData
 from route_seed_data import ROUTES, ALIASES
-from sqlalchemy import func
 import sys
 
 

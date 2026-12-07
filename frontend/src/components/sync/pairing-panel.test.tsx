@@ -49,7 +49,7 @@ describe("PairingPanel", () => {
   })
 
   it("arms the admin's own six digits and clears it", async () => {
-    fetchWithAuthMock.mockImplementation((url: string, init?: RequestInit) => {
+    fetchWithAuthMock.mockImplementation((url: string) => {
       if (url.endsWith("/system/pairing-pin/status")) return Promise.resolve(ok({ armed: false, expires_in_seconds: 0, fingerprint: "F1", computer_name: "PC-1" }))
       if (url.endsWith("/system/pairing-pin/arm")) return Promise.resolve(ok({ status: "success", pin: "718253", expires_in_seconds: 600 }))
       if (url.endsWith("/system/pairing-pin/clear")) return Promise.resolve(ok({ status: "success", armed: false }))

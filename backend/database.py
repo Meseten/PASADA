@@ -30,8 +30,46 @@ else:
 new_db_path = os.path.join(NEW_BASE_DIR, 'pasada_production.db')
 new_jwt_path = os.path.join(NEW_BASE_DIR, 'jwt_secret.key')
 
+# Owner-only files for the whole process on POSIX: the registry, its
+# crash log (which names accounts and LAN addresses), restored backups and
+# every export are then created 0600 whatever module writes them first,
+# instead of relying on each writer to remember. Windows keeps its
+# per-user ACLs, so this is POSIX-only.
+if os.name == "posix":
+    try:
+        os.umask(0o077)
+    except OSError:
+        pass
+
+
+def _harden_registry_files():
+    """Owner-only permissions on the registry and its companions.
+
+    The registry holds operator names, plate numbers and password hashes,
+    and the default umask left it readable by every local account on a
+    shared office computer. The data folder is 0700 and the SQLite file,
+    its WAL/SHM journals and the JWT key are 0600. Windows keeps its
+    per-user ACLs instead, so this is POSIX-only and best-effort.
+    """
+    if os.name != "posix":
+        return
+    try:
+        os.chmod(NEW_BASE_DIR, 0o700)
+    except OSError:
+        pass
+    for name in ("pasada_production.db", "pasada_production.db-wal",
+                 "pasada_production.db-shm", "jwt_secret.key",
+                 "PASADA_CRASH_LOG.txt", "last_integrity_check.txt"):
+        path = os.path.join(NEW_BASE_DIR, name)
+        if os.path.exists(path):
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
+
 if not os.path.exists(NEW_BASE_DIR):
     os.makedirs(NEW_BASE_DIR)
+_harden_registry_files()
 
 # 2. AUTO-MIGRATION: Rescues the old database and JWT secrets so no data or session is lost.
 # Skipped when PASADA_DATA_DIR is set: an explicit scratch/test dir must stay
@@ -42,7 +80,19 @@ if not _data_dir_override:
 
     if os.path.exists(old_jwt_path) and not os.path.exists(new_jwt_path):
         shutil.copy2(old_jwt_path, new_jwt_path)
+        # SECURITY: the signing key signs every login token, so the rescued
+        # copy is made owner-only. copy2 keeps the OLD file's mode, and the
+        # legacy folder was created with the default umask (0644), which
+        # would leave the key readable by every local account.
+        try:
+            if os.name == "posix":
+                os.chmod(new_jwt_path, 0o600)
+        except OSError:
+            pass
 
+# The SQLite file itself only exists after the first connection, and its
+# WAL/SHM companions appear with it, so the same hardening runs again
+# there (chmod is cheap and idempotent).
 # INCREASED TIMEOUT to 30 seconds (Restored from non-ISO) to allow queries to queue
 SQLALCHEMY_DATABASE_URL = f"sqlite:///{new_db_path}"
 engine = create_engine(SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False, "timeout": 30})
@@ -58,6 +108,7 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
     # Restored from non-ISO: Enforce 30-second busy timeout at the pragma level
     cursor.execute("PRAGMA busy_timeout=30000") 
     cursor.close()
+    _harden_registry_files()
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
@@ -164,6 +215,11 @@ class RouteData(Base):
     __tablename__ = "route_data"
     id = Column(Integer, primary_key=True, index=True)
     route_name = Column(String, unique=True, index=True)
+    # Measured commuter boardings per day for this TODA line. NULL means the
+    # count has not been encoded yet, and a route with no count is excluded
+    # from the K-Means partition and reported as unclassified, not as GREEN.
+    daily_boardings = Column(Integer, nullable=True)
+    # Retained as validation context only. They no longer enter the density.
     population = Column(Integer, default=5000)      
     road_length_km = Column(Float, default=5.0)     
 
@@ -228,7 +284,11 @@ def ensure_schema_upgrades(engine):
                             sql_type = "VARCHAR"
                             default_val = "''"
                             
-                        conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {column.name} {sql_type} DEFAULT {default_val}"))
+                        # A nullable column is added with no default, so
+                        # existing rows read NULL ("never recorded") instead of
+                        # 0, which would look like a measured zero.
+                        default_clause = "" if column.nullable else f" DEFAULT {default_val}"
+                        conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {column.name} {sql_type}{default_clause}"))
 
 ensure_schema_upgrades(engine)
 

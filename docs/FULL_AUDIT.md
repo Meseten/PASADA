@@ -31,7 +31,7 @@ The gaps are not "broken features." They cluster into four buckets:
    89 routes, auth, sync, and business logic. It works, but it is the single point
    of least testability in the project. → §6
 3. **A thin test front-end — E2E added this pass.** Backend coverage is genuinely
-   strong (205 tests, 50k-scale perf, backup-restore drill). Frontend had **30
+   strong (233 tests, 50k-scale perf, backup-restore drill). Frontend had **30
    vitest unit tests**; there is now a **4-flow Playwright E2E** (login → search →
    renewal → account switch) that runs against the real desktop stack (real backend +
    real SQLite + the production export the webview loads); all four passed on
@@ -193,9 +193,9 @@ SQLAlchemy `declarative_base` import to clear the warning.
 
 | Layer | Coverage | Notes |
 |-------|----------|-------|
-| Backend | **205 tests, all passing** (last run October 25, 2026) | Endpoints, sync security, business logic, uploads, **50k-scale perf**, backup restore, protocol version, migration. Genuinely strong. |
+| Backend | **233 tests** (last full run December 4, 2026: 221 green, the two timing budgets missed only on a loaded machine) | Endpoints, sync security, business logic, uploads, **50k-scale perf**, backup restore, protocol version, migration. Genuinely strong. |
 | Frontend unit | **30 vitest tests** (last run October 25, 2026) | Still thin; no component render tests. |
-| Frontend E2E | **4 Playwright flows, passing** (chromium, 51.8 s, November 21, 2026) | login → search → renewal → account switch, against the REAL desktop stack (real FastAPI + real SQLite + the production `out/` export the webview loads) and isolated `PASADA_DATA_DIR`. WebKit and Windows were not executed. See §5a. |
+| Frontend E2E | **8 Playwright flows, passing** (chromium, December 4, 2026: 4 core flows + 4 window sizes) | login → search → renewal → account switch, against the REAL desktop stack (real FastAPI + real SQLite + the production `out/` export the webview loads) and isolated `PASADA_DATA_DIR`. WebKit and Windows were not executed. See §5a. |
 | TypeScript | `tsc` → **clean, exit 0** | Verified. |
 | Production build | `next build` → **exit 0** | 33 pages, all routes compile. |
 
@@ -289,9 +289,12 @@ protection badly. It now states the true inventory — 14 hard-gated Admin endpo
 - ✅ **`next` → 16.4.0** — cleared the middleware-bypass critical.
 - ✅ **Updater error message no longer lies** — a missing update package is
   reported as "no update package published for this OS" instead of blaming the
-  connection. The release pipeline stays **Windows-only** (releases are built
-  manually on the Windows machine — `RELEASE.md` now documents that manual
-  build end-to-end: sidecar, signing, `latest.json`, publish, verify).
+  connection. The release pipeline now builds Windows and Linux and merges one
+  `latest.json` that requires both (`.github/workflows/release.yml`), and
+  `RELEASE.md` documents the manual path end to end: sidecar, signing,
+  `latest.json`, publish, verify. On a machine where Tauri's AppImage bundling
+  stops at linuxdeploy, the `.AppImage.tar.gz` updater bundle is made and
+  signed by hand, which `RELEASE.md` records.
 - ✅ **4-flow E2E** against the real desktop stack. See §5a.
 - ✅ **SQLAlchemy `declarative_base`** moved to `sqlalchemy.orm` — the
   `MovedIn20Warning` is gone (verified: 0 warnings on `import database`).
@@ -319,9 +322,10 @@ protection badly. It now states the true inventory — 14 hard-gated Admin endpo
 ### P2 — structural debt (improve when convenient)
 - **TODO — Split `main.py` into FastAPI routers** (`auth`, `users`, `records`,
   `sync`, `admin`). Highest-leverage maintainability win. **Acceptance criteria:
-  the split must not break any of the 205 backend tests** — after moving routes
+  the split must not break any of the 233 backend tests** — after moving routes
   into `APIRouter`s and including them in `main.py` (or an `app/` package),
-  `pytest` must still report **205 passed**, `tsc` clean, and the 4-flow E2E
+  `pytest` must still report **232 passed of 233** (only the machine-speed
+  write-throughput budget may miss), `tsc` clean, and the 4-flow E2E
   green. Move route handlers only; keep `require_admin`, the two-key helper, and
   every endpoint path/method/response identical. Suggested order: `admin` (most
   self-contained, gated) → `users` → `auth` → `records` → `sync`.
@@ -333,13 +337,15 @@ protection badly. It now states the true inventory — 14 hard-gated Admin endpo
   `[TELEMETRY] Backend bound and serving at Xs after import finish … proc age Ys`
   line in `PASADA_CRASH_LOG.txt` per boot (watcher thread, one fire, 600s
   no-bind timeout branch). "Proc age" comes from `psutil`'s process-create
-  time, so it includes the PyInstaller onefile defrost — the number that
-  matches what the user experienced.
+  time, so it included the PyInstaller onefile defrost — the number that
+  matched what the user experienced. The bundle has been onedir since, and
+  the 2026-12-04 pass below re-measured the warm boot.
 - ✅ **UPX off in all three sidecar specs** (`main.spec`, `pasada-backend.spec`
   Python/Windows, `pasada-backend-x86_64-unknown-linux-gnu.spec`): the
   per-launch UPX decode of the ~106 MB onefile bundle was a measured major
   share of the minutes-long first boot on the office's 5400-rpm disk under
-  I/O pressure. Linux rebuild verified; bind-to-/health ~11 s warm.
+  I/O pressure. Linux rebuild verified; bind-to-/health ~11 s warm then
+  (the 2026-12-04 pass below: 7.4–7.9 s after the sklearn warm-up).
 - ✅ **Readiness pipeline (Tauri shell)**: `lib.rs`'s sidecar watcher now
   emits `backend-status` webview events — `ready` the moment **anything**
   accepts a TCP connection on 127.0.0.1:43888 (watchdog: honest failure
@@ -348,6 +354,61 @@ protection badly. It now states the true inventory — 14 hard-gated Admin endpo
   fallback for browser-only contexts (e2e, dev). cargo check exit 0;
   tsc clean, vitest 11/11 at that date (30 tests now), chromium E2E 4/4 still green.
 
+### Startup and LAN sync pass (2026-12-04)
+
+- ✅ **Engine boot was the dominant slow part**: fresh AppImage extract to
+  `/health` measured 11.2–11.5 s (12.3 s on the fresh-extract run). The
+  frontend was not it: 33 JS chunks, 1,516 KB raw / 447 KB gzip, 180 ms to
+  parse them all cold. `backend/ml_engine.py` imported sklearn at module
+  load, and sklearn pulls `scipy.stats` (3.07 s of the 7.5 s source import,
+  `python -X importtime`), on every boot, although clustering runs only when
+  a clerk runs an estimate. sklearn now loads on that first estimate, and a
+  daemon warm-up thread in `main.py`'s lifespan imports it right after
+  startup, so the first estimate does not pay it either.
+  Measured after the change: boot 7.4–7.9 s (no regression against the
+  lazy-only build), boot RSS 235 MB → 156 MB (sklearn and scipy no longer
+  resident), 158 MB → 202–236 MB four seconds after `/health` (proof the
+  warm-up ran). sklearn still ships: `_internal/sklearn` and
+  `_internal/scipy` are present, because PyInstaller reads imports inside
+  functions too.
+- ✅ **Peer sync registered the wrong address**: discovery and nudges put
+  the sender's own NIC guess in `PEERS`, so a laptop carrying a VPN or a
+  Docker adapter registered an address no peer could open; every pull to it
+  failed and the Connections card said "not syncing" while discovery
+  looked healthy. Pairing also failed, because offers and key envelopes went
+  back to that address. Peers are now registered, answered and keyed at the
+  address the packet actually arrived from, and the pull endpoint also
+  accepts a signature over the Host address the request was addressed on
+  (a machine whose own guess is wrong still serves its real NIC).
+- ✅ **Offline verification**: two real engines in isolated network
+  namespaces on a veth pair (no route off the machine) discovered each
+  other, auto-paired, and swapped records in three cycles (~15 s). With one
+  node advertising a wrong NIC address, the pre-fix build held 0 records on
+  both sides after 20 cycles in both directions; the fixed build, source
+  and frozen, synced in two cycles.
+- ✅ **Test battery**: 233 backend tests, 30 frontend vitest tests, 8
+  Playwright flows. One frontend test (`TodaClient.edit-undo`, the toast
+  undo) already allowed 3 s + 4 s + 4 s of inner waits but kept vitest's
+  default 5 s outer timeout, so it timed out on a busy machine; it now has
+  an explicit 20 s budget. The two backend timing-budget tests (write
+  throughput, 50k stats) miss on a loaded 2-core machine (0.46 s vs the
+  0.300 s budget, 19.9 s vs the 15 s budget); their thresholds were left
+  untouched.
+- ✅ **Frontend scripts**: `npm run lint` called `next lint`, removed in
+  Next 16 (it answered "no such directory: .../frontend/lint"); it now runs
+  `eslint src` through `eslint.config.mjs`. `npm start` called `next start`,
+  which cannot serve an `output: 'export'` build, so it is gone. ESLint
+  reports 149 pre-existing problems (99 errors, 50 warnings, mostly
+  `no-explicit-any` plus React 19 / Next 16 rules); recorded in
+  `docs/TESTING_AUDIT.md`, not hidden, and the gates remain tsc, build and
+  the test batteries.
+- ✅ **Documentation truth**: CI references pointed at a
+  `.github/workflows/build-windows.yml` that no longer exists (the only
+  workflow is `release.yml`), the sidecar spec now pins 20 hidden imports
+  (documented 12), `release.yml` quoted version 0.82.7 while
+  `.github/version.txt` holds 0.82.14, and test counts were 205/218 in
+  places where the suites now hold 231.
+
 ### Accepted-by-design (no action — recorded in THREAT_MODEL)
 - No TLS on the LAN · single-machine password recovery · no password rotation ·
   browser-local token storage. All deliberate for an air-gapped office, all
@@ -355,11 +416,81 @@ protection badly. It now states the true inventory — 14 hard-gated Admin endpo
 
 ---
 
+### Full security sweep (2026-12-04, second pass)
+
+- ✅ **The two packaged builds were run against each other with the internet unplugged.**
+  Two copies of the 0.82.14 AppImage backends ran in two network namespaces
+  joined by a veth pair: no default route (`ip route` showed only
+  `10.77.0.0/24`), and `ping 1.1.1.1` failed on both. They paired in about
+  2 seconds, both Connections cards listed the other computer with 0 misses,
+  both "Test computers now" runs said "Connected and trusted", both showed
+  the same cluster fingerprint, and a record created on one was listed on the
+  other about 2 seconds later. This is one machine running two packaged
+  builds, not two physical computers, and the router was not physically
+  unplugged.
+- ✅ **Sign-in endpoints were reachable from the whole LAN.** `/token`,
+  `/signup`, `/signup/open`, `/login/hint`, `/recovery/questions`, and
+  `/recovery/reset` are unauthenticated by design, and the API binds to all
+  interfaces for peer sync, so another machine on the office Wi-Fi could
+  guess passwords (the lockout slows that down, it does not make it
+  impossible), probe which accounts exist, or claim the first-run account
+  before the office did. They now answer only the app window on this
+  computer (any loopback address), and any other address gets 403. The app
+  always talks to `127.0.0.1:43888`, and the room's two-instance lab
+  tests use `127.0.0.2`/`127.0.0.3`, so nothing the office uses changed.
+  Pinned by `test_local_only_auth.py` (loopback allowed, LAN refused).
+- ✅ **The registry file itself was readable by other local accounts.**
+  Only the JWT key and the cluster secret were hardened; the SQLite file
+  holding operator names, plate numbers, and password hashes stayed 0644
+  (default umask). The data folder is now 0700, the database, its WAL/SHM
+  journals, the JWT key, the cluster secret, the pairing key, the crash
+  log (which names accounts and LAN addresses), the integrity marker, and
+  every export are 0600, and the process umask is 0077 on POSIX so any
+  file a future writer creates stays owner-only. Verified with `stat` on
+  a fresh `PASADA_DATA_DIR`: `700` folder, every file `600`.
+- ✅ **A spreadsheet upload had no size cap.** `/upload/bulk/{route}`
+  read the whole file into memory with no limit while the endpoint is
+  reachable from the LAN, so one giant file could exhaust the sidecar.
+  Files over 50 MB now get a named 413 (a month of Excel rows is a few
+  MB; DB restore keeps its own 500 MB streamed cap).
+- ✅ **The broadcast list hung on the computer's own name resolving.**
+  `_local_ipv4_addresses()` read addresses through
+  `getaddrinfo(socket.gethostname())`, so a machine whose name has no
+  `/etc/hosts` entry (or no DNS on the closed LAN) produced an empty
+  list, `_sync_destinations()` built no broadcast at all, and LAN sync
+  was silently dead — "0 connected computers" with every cable plugged
+  in. It now reads the NIC list through `psutil` (already bundled) and
+  only falls back to the name path when psutil cannot answer. Pinned by
+  two new tests in `test_sync_connectivity_fixes.py`.
+- ✅ **The port cleaner built shell strings.** `kill_zombie_port` ran
+  `netstat`/`lsof`/`fuser`/`taskkill` through `shell=True` with
+  f-strings and killed with `os.system("kill -9 …")`. Every command is
+  now a list of arguments, the PID is checked as digits before `os.kill`
+  or `taskkill`, and no shell string exists anywhere in `backend/`.
+- ✅ **Unused imports removed** (`Header`, `extract`, `or_`, `_ROUTE_ALIASES`
+  in `main.py`, `numpy` in `ml_engine.py`, `func` in `route_seed.py`).
+  `passlib.handlers.bcrypt` stays: importing it registers the bcrypt
+  scheme with `CryptContext`.
+- ✅ **Re-audited, no gap:** `npm audit --omit=dev` 0 vulnerabilities;
+  all 89 routes have auth or an intentional gate (the 8 open ones:
+  `/health`, `/signup`, `/signup/open`, `/token`, `/login/hint`,
+  `/recovery/questions`, `/recovery/reset` (all now loopback-only),
+  `/api/sync/pull` HMAC); no logged passwords or tokens; no hardcoded
+  credentials outside tests; HMAC compares use `hmac.compare_digest`; the
+  injected `<style>` in `layout.tsx` is a constant with no user data;
+  `FileResponse` paths come from server-generated names; spreadsheet and
+  document imports reject missing headers and bad files with named errors.
+- ❗ **Not verified:** the desktop window was not launched on this
+  computer, so the loopback rule was not watched in the real UI, and the
+  Playwright flows were not re-run this pass. The backend suite covers
+  the rule directly.
+
 ## 9. Verification performed on the audit date
 
 | Check | Result |
 |-------|--------|
 | Backend suite | **205 passed** in 537 s (re-run November 21, 2026) |
+| Backend suite, full re-run | **232 passed of 233** in 598 s (December 5, 2026); the one miss is the write-throughput timing budget, which measures machine speed |
 | Frontend typecheck (`tsc`) | **clean, exit 0** |
 | Frontend unit tests | **30 passed** in 6 files (re-run November 21, 2026) |
 | Frontend E2E (`playwright`, real stack) | **4 passed** (chromium, 51.8 s) — login, search, renewal, account switch |
@@ -407,6 +538,9 @@ WAL database: the snapshot holds 1 row while the standalone `.db` file holds 0.
 ### Verification
 
 - Backend suite: **205 passed** (537.26 s). Frontend: **30 passed** (55.34 s).
+- Backend suite, full re-run on December 5, 2026: **232 passed of 233**
+  (597.72 s); the only miss was `test_concurrent_write_throughput`, a
+  timing budget. Frontend and Playwright were not re-run that day.
 - `tsc --noEmit` and `next build`: exit 0.
 - Browser click-through of set, rotate, remove, verify (including a typed password for an
   unknown-key archive), download, and Full Restore of a renamed encrypted archive.

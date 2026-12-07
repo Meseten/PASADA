@@ -50,10 +50,10 @@ PASADA uses a sidecar pattern: the interface is a Tauri 2 desktop app (Next.js f
 | **Sign in** (`/`) | Account login, first-run registration, and password recovery via three security questions |
 | **Dashboard** | KPI cards, per-route charts, and the Route Info card feeding the ML fullness estimate |
 | **Records** (`/toda/ROUTE`) | One page per TODA line: the operator registry with edit/renew, certificates, batch printing |
-| **Search** | Global search across every route, with the same edit/history/certificate actions |
+| **Search** | One search box across every route, with the same edit/preview/history actions as a records page |
 | **Import Records** | Bulk upload of Excel masterlists with deduplication and error logs |
 | **Inactive Operators** | Archive of slots revoked after 2+ years of non-renewal, still printable |
-| **Activity History** | Tamper-evident log of every change: who, what, when, on which route |
+| **Activity History** | Application-level audit trail of every change: who, what, when, on which route |
 | **Settings** | Signatory name, saving behavior, PIN, recovery questions, backups, updates, connections |
 
 ## Records and statuses
@@ -116,7 +116,7 @@ The Connections tab shows this computer's IP, the sync port, how many peers are 
 
 **Pair a computer by PIN (manual join).** When automatic pairing cannot run — a firewall swallows the broadcasts, the router blocks computer-to-computer traffic, or one machine's crypto library failed to load — an Admin can join the machines by hand: on the holder computer, press **Generate PIN** in the Connections card (Settings > Computer Settings); a six-digit PIN arms for 10 minutes. On the joining computer, type that PIN in **Join by PIN** and press Join. The cluster key crosses the LAN inside an AES-GCM envelope the joining machine itself rolled — the PIN never travels on the wire — and after the join both cards show the same short key fingerprint. Repeated wrong guesses are refused, logged, and lock the offender out until the PIN is re-armed; the automatic pairing stays on for normal days.
 
-**Test computers now checks this computer first.** The diagnostics run on every machine: before probing any peer, the engine verifies it can actually bind and receive on its own ports. A bind failure or a peer that answers nothing returns the result with the exact remediation lines — on Linux `sudo ufw allow 43888/tcp` and `sudo ufw allow 54321/udp` (or the equivalent `netsh advfirewall` rule on Windows) — so "why is nothing syncing" names the firewall instead of just failing silently. The engine also re-reads its LAN address before every broadcast, so a machine whose DHCP lease changes after boot advertises its new IP within one 10-second cycle instead of disappearing from the cluster.
+**Test computers now checks this computer first.** The diagnostics run on every machine: before probing any peer, the engine verifies it can actually bind and receive on its own ports. A bind failure or a peer that answers nothing returns the result with the exact remediation lines — on Linux `sudo ufw allow 43888/tcp` and `sudo ufw allow 54321/udp` (or the equivalent `netsh advfirewall` rule on Windows) — so "why is nothing syncing" names the firewall instead of just failing silently. The engine also re-reads its LAN address before every broadcast, so a machine whose DHCP lease changes after boot advertises its new IP within one 10-second cycle instead of disappearing from the cluster. Peer addresses come from the packet that actually arrived, not from the address the other computer guesses for itself: a laptop carrying a VPN or a Docker adapter used to advertise an address no one could open, every pull to it failed, and the office saw "not syncing" while discovery looked healthy.
 
 ## Keyboard shortcuts and right-click
 
@@ -170,14 +170,15 @@ The first time someone signs in on a computer, PASADA plays a step-by-step walkt
 
 PASADA is a desktop app for a government office, so its security assumptions are explicit:
 
-- **The API listens on the LAN so PASADA computers can sync with each other.** The app window itself talks to `127.0.0.1:43888`; the sync pull endpoint is the only way another machine can read records, and it requires a fresh HMAC-SHA256 signature made with the shared cluster secret (the secret never crosses the network; replayed, stale, or wrongly addressed signatures are refused). Set `PASADA_API_HOST=127.0.0.1` to turn sync off on a machine that must stay standalone.
+- **The API listens on the LAN so PASADA computers can sync with each other.** The app window itself talks to `127.0.0.1:43888`; the sync pull endpoint is the only way another machine can read records, and it requires a fresh HMAC-SHA256 signature made with the shared cluster secret (the secret never crosses the network; replayed, stale, or wrongly addressed signatures are refused). Sign-in, first-run registration, the login hint, and both recovery calls answer only the app window on this computer (loopback), so another machine on the office Wi-Fi cannot guess passwords, probe which accounts exist, or claim the first-run account. Set `PASADA_API_HOST=127.0.0.1` to turn sync off on a machine that must stay standalone.
+- **The registry on disk is owner-only.** The data folder and the SQLite file, its WAL/SHM journals, the JWT key, the cluster secret, the pairing key, the crash log, and every export are created 0600 inside a 0700 folder on Linux, so another local account on a shared office computer cannot read operator names, plate numbers, or password hashes.
 - **CORS is an allowlist**, not `*`: only the app's own origins (`tauri://localhost`, localhost dev server) receive CORS headers, so a website open in a browser on the same computer cannot read LGU records from the API.
 - **Login is rate-limited:** 5 failed attempts locks the account for 15 minutes, and lockouts are written to the audit log.
 - **Registration is first-run only:** the open signup endpoint closes forever once the first account exists; administrators create later accounts.
 - **Passwords** are bcrypt-hashed and never logged; **tokens** are JWT (HS256) with a 30-day expiry and a per-installation random secret.
 - **LAN sync is authenticated:** discovery broadcasts and pull requests are HMAC-signed; security-answer hashes never leave the machine that set them. Password hashes DO travel inside the signed cluster, so an account created on one computer signs in on every computer.
 - **Account management:** after first-run registration closes, an Admin creates accounts and resets forgotten passwords in Admin Console > Administrative > Office accounts. A reset also clears any login lockout on that account. Changes sync to the other computers.
-- **Two-key rule for big actions:** deleting a whole TODA line, renaming a line, and batch-restoring deleted records are Admin-approved. A clerk's click files an approval ticket (nothing changes); the Admin approves or rejects it in Admin Console > Approvals. Filing, approval, and rejection all land in the audit log. An Admin's own click on the same buttons executes directly — their click is the approval.
+- **Single-key rule for big actions:** deleting a whole TODA line, renaming a line, and batch-restoring deleted records are Admin-approved. A clerk's click files an approval ticket (nothing changes); the Admin approves or rejects it in Admin Console > Approvals. Filing, approval, and rejection all land in the audit log. An Admin's own click on the same buttons executes directly after typing a mandatory written reason; there is no second Admin signature.
 - **PIN pairing is Admin-only on both sides.** Only an Admin can arm a PIN, join by PIN, or read the armed status; arming, joining, and clearing are audit-logged (action, actor, expiry — never the digits, which are never stored, echoed, or logged anywhere). The envelope is AES-GCM under SHA-256(PIN+salt) with a fresh salt per attempt; the hops that could reveal it are a 10-minute TTL, an attempt lockout per joining machine, and a 90-second reply-adoption window. Residual risk, stated plainly: anyone who records both datagrams on the wire can brute-force the 10⁶ PIN space offline, so PIN pairing is a manual rescue for trusted-office LANs — automatic pairing (challenge/signature) remains the stronger primary path.
 - **Promotion keeps every clerk power:** when a Clerk becomes the Admin through the one-time bootstrap, the same account keeps creating, editing, renewing, printing, and exporting exactly as before; the admin doors simply open on top. Verified by `test_admin_console.py`.
 - **Database import and Full Restore are Admin only:** both the merge import and the Full Restore of a `.db` backup file refuse non-Admin accounts. (The full-restore gate was added after a full endpoint audit; previously any signed-in account could replace the registry.)
@@ -196,7 +197,7 @@ See `docs/THREAT_MODEL.md` for the full analysis, `docs/ISO25010_COMPLIANCE.md` 
 
 - Node.js 20+ (the build fails on Node 18)
 - Python 3.12+ with a virtual environment
-- Windows for packaged builds (Word/PDF conversion uses Microsoft Word); Linux works for development and testing
+- Windows for packaged builds (Word/PDF conversion uses Microsoft Word); on Linux the same app ships as a single-file AppImage (no install), for development, testing and use without Word
 
 ### Frontend
 
@@ -243,21 +244,21 @@ A scratch database auto-migrates on first boot; the first account created on it 
 
 ## Packaging and deployment readiness
 
-**Status: ready for office deployment on the Windows packaged build, with the conditions below.** The current version is 0.82.14 (documentation reviewed November 21, 2026); counts and versions are kept in `CURRENT_STATE.md` in the repository root.
+**Status: ready for office deployment on the Windows packaged build, with the conditions below.** The current version is 0.82.14 (documentation reviewed December 3, 2026); counts and versions are kept in `AUDIT.md` in the repository root.
 
 Verified working, with evidence in `AUDIT.md`:
 
-- Records, renewals, Change Motor, deletes with undo, edits, certificates, summaries, batch printing, exports: covered by the backend test suite (205 tests in 24 files) and live click-through. The suites were executed on November 21, 2026: 205 of 205 backend tests, 30 of 30 frontend tests, and 4 of 4 Playwright browser flows passed.
-- LAN sync: signed discovery and pulls verified end to end, including replay, stale, wrong-secret, and wrong-address refusals.
+- Records, renewals, Change Motor, deletes with undo, edits, certificates, summaries, batch printing, exports: covered by the backend test suite (233 tests in 25 files) and live click-through. The backend suite was executed on December 5, 2026: 232 of 233 passed; the one miss is the write-throughput timing budget (`test_concurrent_write_throughput`), which measures machine speed. The frontend (30 of 30) and Playwright (8 of 8, every allowed window size from 1024 to 2560 px) suites last ran on December 4, 2026 and were not re-run that day.
+- LAN sync: signed discovery and pulls verified end to end, including replay, stale, wrong-secret, and wrong-address refusals. Two real engines on one isolated network segment (no internet at all) discovered each other, auto-paired, and exchanged records in one cycle in both directions, also when one of them advertised a wrong network-card address. The two packaged AppImage builds (0.82.14, built December 5, 2026) were run the same way on that segment with no route off it: they paired in about 2 seconds, both Connections cards showed the other computer, both Test computers now reports said "Connected and trusted", both showed the same cluster fingerprint, and a record created on one arrived on the other in about 2 seconds.
 - Updates: check, background prepare, three install preferences, signature verification; the Rust side is `cargo check`-clean.
 - Both themes fully styled, tooltips and popovers verified against every window edge, no page overflow.
 
 Before handing a build to the office:
 
-1. **Windows-only packaging.** The document pipeline uses Microsoft Word; the Linux environment used for development cannot produce print-ready PDFs. Build installers on Windows (`npm run tauri build`).
+1. **Windows-only packaging.** The document pipeline uses Microsoft Word; the Linux environment used for development cannot produce print-ready PDFs. Build installers on Windows (`npm run tauri build`). On Linux the same app is packaged as a single-file AppImage with no install (`npm run build:linux`, see `docs/TESTING_ON_LINUX.md`); it prints through the system print dialog instead of Word.
 2. **Version lockstep.** `tauri.conf.json`, `Cargo.toml`, and `APP_VERSION` must match (see `RELEASE.md`).
 3. **Updater endpoint.** Releases must be published to the official GitHub releases page with valid minisign signatures, or update checks fail by design. The tag push does this; verify the release page shows `latest.json` before telling the office to check for updates.
-4. **Office network.** UDP broadcast must be allowed on the office router for discovery; machines find each other only on the same subnet.
+4. **Office network.** UDP broadcast must be allowed on the office router for discovery; machines find each other only on the same subnet and need no internet connection. A Wi-Fi guest network or a router's "client isolation" setting blocks computer-to-computer traffic and must be off.
 5. **First-run account.** Create the real office account on first launch of the packaged build; signup closes permanently after that.
 
 ## Releasing
@@ -269,7 +270,8 @@ Releases are automatic. Push to `main` and `release.yml` bumps the version in `.
 | Symptom | Meaning and fix |
 |---------|-----------------|
 | Login screen says backend not reachable | The sidecar did not start. Check `PASADA_CRASH_LOG.txt` beside the backend. Restart the app. |
-| "Connected computers" stays at 0 | The machines are not on the same subnet, or the router blocks UDP broadcast. Check both computers' Connections tabs show the same network. |
+| "Connected computers" stays at 0 | The machines are not on the same subnet, or the router blocks UDP broadcast. Check both computers' Connections tabs show the same network. Some routers also block computer-to-computer traffic on Wi-Fi (guest networks, "client isolation", or a mesh guest SSID) even when both show the same network name: use the office LAN, or turn client isolation off. |
+| One computer syncs with everyone, one laptop syncs with no one | That laptop used to advertise the wrong network card (VPN or Docker adapter). Since 0.82.14 peers register the address the packet really came from, so restart both apps first. If it still fails, run Test computers now on both and compare the key fingerprints. |
 | Two machines synced once, then stopped | Restart both PASADA apps. Discovery repeats every 10 seconds while running. |
 | Nothing syncs and Test computers now names a bind/firewall problem | Allow the sync ports on BOTH machines: Linux `sudo ufw allow 43888/tcp && sudo ufw allow 54321/udp` (Windows: `netsh advfirewall firewall add rule name="PASADA sync" dir=in action=allow protocol=TCP localport=43888` and the same for UDP 54321), then run Test computers again. |
 | The computers refuse to pair automatically, so PC 2 stays empty | Join them by PIN: Settings > Computer Settings, PC 1 presses **Generate PIN** under Pair a computer, PC 2 types the digits under **Join by PIN** and presses Join, then compare the fingerprints on both cards. Both paths install the same security. |

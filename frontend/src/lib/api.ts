@@ -19,7 +19,10 @@ export const clearAuthAndRedirect = () => {
     localStorage.removeItem("role");
     localStorage.removeItem("pasada_role");
     sessionStorage.removeItem("pasada_pin_unlocked");
-    window.location.href = "/";
+    // The app shell owns navigation (router.replace) and listens for this
+    // event, so a page beaten by a 401 is sent to the login screen without
+    // a full reload.
+    window.dispatchEvent(new Event("pasada:auth-expired"));
   }
 }
 
@@ -58,8 +61,15 @@ export const fetchWithAuth = async (endpoint: string, options: RequestInit = {})
   return response;
 }
 
+interface RecordStatusInput {
+  status?: string;
+  operator_name?: string | null;
+  issue_date?: string | null;
+  is_active?: boolean;
+}
+
 // Unified Status Computer (Ensures Dashboard, Table, and Exports match perfectly)
-export const computeRecordStatus = (member: any, currentYear: number) => {
+export const computeRecordStatus = (member: RecordStatusInput, currentYear: number) => {
   if (member.status) return member.status; // B2: Defers to backend as authoritative
   if (!member.operator_name || member.operator_name.trim() === "") return "VACANT";
   const issueYear = member.issue_date ? new Date(member.issue_date).getFullYear() : 0;

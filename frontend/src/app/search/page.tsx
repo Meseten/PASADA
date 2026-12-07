@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useCallback, Suspense, useMemo } from "react"
+import { useState, useEffect, useCallback, Suspense, useMemo, useRef } from "react"
 import { useSearchParams } from "next/navigation"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
@@ -8,10 +8,16 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { Search, ArchiveX, Loader2, CheckCircle, XCircle, AlertCircle, Globe, Edit, Printer, History, Eye, Trash2, Shield, FileText, CheckCircle2, X, Download } from "lucide-react"
+import { Search, ArchiveX, Loader2, CheckCircle, XCircle, AlertCircle, Globe, Edit, Printer, History, Eye, Trash2, Shield, FileText, CheckCircle2, X, Download, Undo2 } from "lucide-react"
 import { API_URL, fetchWithAuth } from "@/lib/api"
+import { loadJson } from "@/lib/load"
+import { readSavePreview } from "@/lib/record-prefs"
+import { saveRecord, savedSummary, stripLocalAddress } from "@/lib/record-transaction"
+import { PageHeaderSkeleton, TableSkeleton } from "@/components/ui/page-skeleton"
+import { fetchRecordHistory, fetchRecordRestoreStatus, fileRecordRestore, newestUndoableLogId, revertRecordEdit } from "@/lib/record-actions"
 import { confirmDialog } from "@/components/ui/confirm-dialog"
+import RecordEditDialog from "@/components/record-edit-dialog"
+
 
 interface Member {
   id: string;
@@ -35,6 +41,8 @@ interface LogEntry {
   clerk_name: string;
   action: string;
   details: string;
+  // The "before" values saved with an edit, so that entry can be undone.
+  before_values?: string | null;
 }
 
 interface Toast {
@@ -56,6 +64,14 @@ function GlobalSearchClient() {
   const [search, setSearch] = useState(initialQuery)
   const [deferredSearch, setDeferredSearch] = useState(initialQuery)
 
+  // ONE SEARCH BOX: no status filter, no sort menu and no Excel export on this
+  // page. Global Search answers "where is this operator" across every line;
+  // the TODA page owns its own filtering for the records on one line.
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  // Counts History openings so a slow answer for a record the clerk has already
+  // navigated away from cannot replace the newer record's entries.
+  const historyRequest = useRef(0)
+
   // VIEWER ROLE: read-only accounts see the search results but no edit/delete
   // actions. Hiding is courtesy — the API refuses records writes with 403.
   const isViewer = typeof window !== "undefined" && (localStorage.getItem("pasada_role") || "") === "Viewer"
@@ -63,6 +79,11 @@ function GlobalSearchClient() {
   const [isEditOpen, setIsEditOpen] = useState(false)
   const [isViewOpen, setIsViewOpen] = useState(false)
   const [isHistoryOpen, setIsHistoryOpen] = useState(false)
+  // Same as the TODA page: an edit saved from History can be undone on its
+  // own, and a deleted record gets its way back from inside its own history.
+  const [revertingLogId, setRevertingLogId] = useState<string | null>(null)
+  const [restoreStatus, setRestoreStatus] = useState<{ is_deleted: boolean; restore_requested: boolean; current_role: string } | null>(null)
+  const [restoreBusy, setRestoreBusy] = useState(false)
   const [viewMember, setViewMember] = useState<Member | null>(null)
   const [activeMember, setActiveMember] = useState<Member | null>(null)
   const [historyLogs, setHistoryLogs] = useState<LogEntry[]>([])
@@ -83,6 +104,9 @@ function GlobalSearchClient() {
   const [formData, setFormData] = useState({
     id: "",
     sbn_no: "",
+    // The SBN as it was shown in the list (it can carry a renewal suffix),
+    // so the backend can tell a renewal from a plain edit.
+    original_sbn_no: "",
     operator_name: "",
     address: "",
     motor_no: "",
@@ -105,7 +129,7 @@ function GlobalSearchClient() {
     }, options?.ttl ?? 4000)
   }, [])
 
-  const executeDownloadWithGuard = (filename: string, action: () => void) => {
+  const executeDownloadWithGuard = useCallback((filename: string, action: () => void) => {
     if (downloadedFiles.has(filename)) {
       setPendingDownload({ name: filename, action });
       setDupModalOpen(true);
@@ -113,27 +137,41 @@ function GlobalSearchClient() {
       action();
       setDownloadedFiles(prev => new Set(prev).add(filename));
     }
-  };
+  }, [downloadedFiles]);
 
-  const fetchGlobalMembers = useCallback(async () => {
-    try {
-      const response = await fetchWithAuth(`${API_URL}/franchise/route/ALL`);
-      if (response.ok) {
-        const list: Member[] = await response.json();
-        setMembers(list);
-        return list;
+  // SHORTCUT: "/" focuses the search box from anywhere on this page.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      const typing = !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
+      if (e.key === "/" && !typing) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
       }
-    } catch (error) {
-      console.error("Global fetch error", error)
-    } finally {
-      setIsLoading(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // A refused answer keeps the list already shown and says nothing; only an
+  // unreachable server is logged, on the mount load as well as a refresh.
+  const fetchGlobalMembers = useCallback(async () => {
+    const result = await loadJson<Member[]>(`${API_URL}/franchise/route/ALL`);
+    setIsLoading(false);
+    if (result.kind === "ok") {
+      setMembers(result.data);
+      return result.data;
     }
+    if (result.kind === "unreachable") console.error("Global fetch error", result.error);
     return [] as Member[];
   }, [])
 
   useEffect(() => {
-    fetchGlobalMembers();
-  }, [fetchGlobalMembers]);
+    // Deferred to a task so the mount does not set state inside the effect
+    // body. The same helper refreshes after every save and restore.
+    const id = window.setTimeout(() => { void fetchGlobalMembers() }, 0)
+    return () => window.clearTimeout(id)
+  }, [fetchGlobalMembers])
 
   // Debounce typing to prevent screen lag
   useEffect(() => {
@@ -150,11 +188,19 @@ function GlobalSearchClient() {
     return isNaN(d.getTime()) ? "Invalid Date" : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
   };
 
+  // A plain global search: every record whose name, SBN, plate, route, motor,
+  // chassis or make contains the typed term, in SBN order (the digits after
+  // the last dash, so 9 comes before 10). A query is required; the
+  // whole-registry listing belongs to the dashboard masterlist.
   const filteredMembers = useMemo(() => {
-    const term = deferredSearch.toLowerCase();
-    if (!term) return []; 
-    return members.filter(m => {
-      return (
+    const term = deferredSearch.trim().toLowerCase()
+    if (!term) return []
+    const sbnNumber = (sbn: string) => {
+      const match = String(sbn || "").match(/-(\d+)/)
+      return match ? parseInt(match[1], 10) : 999999
+    }
+    return members
+      .filter(m => (
         String(m.operator_name || "").toLowerCase().includes(term) ||
         String(m.sbn_no || "").toLowerCase().includes(term) ||
         String(m.plate_no || "").toLowerCase().includes(term) ||
@@ -162,18 +208,13 @@ function GlobalSearchClient() {
         String(m.motor_no || "").toLowerCase().includes(term) ||
         String(m.chassis_no || "").toLowerCase().includes(term) ||
         String(m.make || "").toLowerCase().includes(term)
-      )
-    })
-  }, [members, deferredSearch]);
+      ))
+      .sort((a, b) => sbnNumber(a.sbn_no) - sbnNumber(b.sbn_no))
+  }, [members, deferredSearch])
 
   // Apply Pagination
   const totalPages = Math.ceil(filteredMembers.length / rowsPerPage);
   const paginatedMembers = filteredMembers.slice((currentPage - 1) * rowsPerPage, currentPage * rowsPerPage);
-
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    // uppercase na lang sa submit, hindi dito sa onChange para di lumusot yung cursor
-    setFormData(prev => ({ ...prev, [e.target.name]: e.target.value }))
-  }
 
   // SPOTLIGHT: same as the records page. The row the office opened or just
   // edited keeps a blue ring so it is easy to find again in the results.
@@ -183,17 +224,12 @@ function GlobalSearchClient() {
     setActiveMember(member); 
     setSpotlightId(member.id);
     
-    let safeAddress = member.address || "";
-    if (safeAddress.toUpperCase().endsWith(", NAIC, CAVITE")) {
-       safeAddress = safeAddress.substring(0, safeAddress.length - 14).trim();
-    } else if (safeAddress.toUpperCase().endsWith("NAIC, CAVITE")) {
-       safeAddress = safeAddress.substring(0, safeAddress.length - 12).trim();
-    }
-    if (safeAddress.endsWith(",")) safeAddress = safeAddress.slice(0, -1).trim();
+    const safeAddress = stripLocalAddress(member.address);
     
     setFormData({
         ...member,
         address: safeAddress,
+      original_sbn_no: member.sbn_no,
       issue_date: member.issue_date ? member.issue_date.split('T')[0] : "",
       valid_until: member.valid_until ? member.valid_until.split('T')[0] : ""
     })
@@ -207,15 +243,81 @@ function GlobalSearchClient() {
   }
 
   const handleOpenHistory = async (member: Member) => {
+    const request = ++historyRequest.current
     setActiveMember(member)
     setSpotlightId(member.id)
+    setRestoreStatus(null)
     try {
-      const res = await fetchWithAuth(`${API_URL}/logs/record/${member.id}`)
-      if (res.ok) setHistoryLogs(await res.json())
+      const logs = await fetchRecordHistory<LogEntry>(member.id)
+      if (request !== historyRequest.current) return // a newer History was opened
+      setHistoryLogs(logs ?? [])
       setIsHistoryOpen(true)
+      // Ask the backend whether this record is deleted and whether a restore
+      // request is already pending, so the dialog can show the live
+      // "Request restore" affordance (or "Restore pending...").
+      const status = await fetchRecordRestoreStatus(member.id)
+      if (request === historyRequest.current && status) setRestoreStatus(status)
     } catch (error) {
       console.error("Failed to load history", error)
       showToast("Network error while fetching record history.", "error")
+    }
+  };
+
+  // UNDO AN EDIT: every entry that changed the record saved its own "before"
+  // values on the server, so each one can be undone on its own from History.
+  const handleRevertEdit = async (recordId: string, logId: string) => {
+    setRevertingLogId(logId);
+    try {
+      const result = await revertRecordEdit(recordId, logId);
+      showToast(result.message, result.ok ? "success" : "error");
+      if (!result.ok) return;
+      await fetchGlobalMembers();
+      // Only the open dialog for this record needs its entries reloaded, so the
+      // undone edit is followed by a visible "undid the edit" entry; a closed
+      // dialog refetches when it opens.
+      if (isHistoryOpen && activeMember?.id === recordId) {
+        try {
+          const logs = await fetchRecordHistory<LogEntry>(recordId);
+          if (logs) setHistoryLogs(logs);
+        } catch { /* the edit is already undone; History refresh is best-effort */ }
+      }
+    } finally {
+      setRevertingLogId(null);
+    }
+  };
+
+  // RESTORE FROM HISTORY: Admin restores directly with a reason; a Clerk
+  // files a ticket for approval; an open ticket shows "pending".
+  const handleRequestRestore = async () => {
+    if (!activeMember || !restoreStatus?.is_deleted) return;
+    const isAdmin = restoreStatus.current_role === "Admin";
+    const reason = (await confirmDialog({
+      mode: "prompt",
+      title: `${isAdmin ? "Restore now" : "Request restore"} — ${activeMember.sbn_no}`,
+      message: isAdmin
+        ? "As Admin you can bring the record back immediately. A reason is recorded in the audit log."
+        : "Tell the Admin why this record should come back. It goes to the Admin console for approval.",
+      fieldNote: isAdmin ? undefined : "Shown in Activity History next to the restore request.",
+      confirmLabel: isAdmin ? "Restore now" : "Send request",
+    })) as string | null;
+    if (reason === null) return;
+    setRestoreBusy(true);
+    try {
+      const result = await fileRecordRestore(activeMember.id, reason);
+      showToast(result.message, result.ok ? "success" : "error");
+      if (!result.ok) return;
+      if (result.status === "success") {
+        await fetchGlobalMembers();
+        setIsHistoryOpen(false);
+      } else {
+        // ticket_filed: the dialog stays open and its button now reads "pending".
+        try {
+          const status = await fetchRecordRestoreStatus(activeMember.id);
+          if (status) setRestoreStatus(status);
+        } catch { /* already filed; the banner just keeps its wording */ }
+      }
+    } finally {
+      setRestoreBusy(false);
     }
   };
 
@@ -263,64 +365,52 @@ function GlobalSearchClient() {
 
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault()
-    try {
-      const finalDrivingRoute = formData.driving_route.trim() !== "" ? formData.driving_route : formData.route;
-      
-      let finalAddress = formData.address.trim().toUpperCase();
-      if (finalAddress) {
-          if (!finalAddress.endsWith("NAIC, CAVITE")) {
-              finalAddress = finalAddress.endsWith(",") ? `${finalAddress} NAIC, CAVITE` : `${finalAddress}, NAIC, CAVITE`;
-          }
-      }
-      
-      // uppercase sa save na lang para hindi mag-jump yung cursor habang nagta-type
-      const payload = { 
-        ...formData, 
-        address: finalAddress,
-        sbn_no: formData.sbn_no.trim().toUpperCase(),
-        operator_name: formData.operator_name.trim().toUpperCase(),
-        motor_no: formData.motor_no.trim().toUpperCase(),
-        chassis_no: formData.chassis_no.trim().toUpperCase(),
-        make: formData.make.trim().toUpperCase(),
-        plate_no: formData.plate_no.trim().toUpperCase(),
-        driving_route: finalDrivingRoute.toUpperCase()
-      }
-      
-      const response = await fetchWithAuth(`${API_URL}/franchise/${formData.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      })
-      
-      if (response.ok) {
-        const data = await response.json();
-        setIsEditOpen(false)
-        const refreshed = await fetchGlobalMembers();
-        
-        const returnedIssue = data.issue_date ? data.issue_date.split('T')[0] : "None";
-        const returnedValid = data.valid_until ? data.valid_until.split('T')[0] : "None";
-        const returnedSBN = data.sbn_no || payload.sbn_no;
 
-        // SAME BEHAVIOUR AS THE TODA PAGE: when the office asked to see the
-        // record after saving, open the certificate preview so it can be
-        // printed or downloaded without hunting for the row again.
-        const previewPref = localStorage.getItem("pasada_show_save_preview");
-        if (previewPref === null || previewPref === "true") {
-          const saved = refreshed.find((m) => m.sbn_no === returnedSBN)
-            || refreshed.find((m) => m.id === formData.id);
-          if (saved) {
-            setViewMember(saved);
-            setIsViewOpen(true);
-          }
-        }
-        
-        showToast(`Record updated. Date Issued: ${returnedIssue}, Valid until: ${returnedValid}, SBN: ${returnedSBN}.`, "success");
-      } else {
-        const err = await response.json()
-        showToast(err.detail || "Failed to save record.", "error")
-      }
-    } catch {
+    // Exactly the flow a TODA line uses: one shared payload, the Settings
+    // preference for the motor date, the same refusal wording, then the same
+    // preview and undo offer. Global Search only differs in where the record
+    // came from.
+    const result = await saveRecord(formData, formData.route, false)
+    if (result.kind === "unreachable") {
       showToast("Network error while trying to save record.", "error")
+      return
+    }
+    if (result.kind === "refused") {
+      showToast(result.detail, "error")
+      return
+    }
+
+    setIsEditOpen(false)
+    const refreshed = await fetchGlobalMembers()
+    // Keep the saved record highlighted in the results after the dialog closes.
+    setSpotlightId(formData.id || null)
+
+    const { issue: returnedIssue, valid: returnedValid, sbn: returnedSBN } = savedSummary(result.data, formData.sbn_no)
+
+    // UNDO-ON-SAVE: right after a successful EDIT, the toast offers a
+    // one-click Undo. The server already saved the record's pre-edit
+    // values inside the audit entry this edit just wrote, so only the
+    // newest entry that carries one is needed. A failed lookup still
+    // saves the record; the toast simply appears without the button.
+    const savedRecordId = formData.id
+    const undoLogId = savedRecordId ? await newestUndoableLogId(savedRecordId) : null
+    const undoEdit = savedRecordId && undoLogId
+      ? () => { void handleRevertEdit(savedRecordId, undoLogId); }
+      : undefined
+
+    // SAME BEHAVIOUR AS THE TODA PAGE: when the office asked to see the
+    // record after saving, open the certificate preview so it can be
+    // printed or downloaded without hunting for the row again.
+    if (readSavePreview()) {
+      showToast(`Record updated. Date Issued: ${returnedIssue}, Valid until: ${returnedValid}, SBN: ${returnedSBN}.`, "success", undoEdit ? { undo: undoEdit } : undefined);
+      const saved = refreshed.find((m) => m.sbn_no === returnedSBN)
+        || refreshed.find((m) => m.id === formData.id);
+      if (saved) {
+        setViewMember(saved);
+        setIsViewOpen(true);
+      }
+    } else {
+      showToast(`Saved SBN: ${returnedSBN}`, "success", undoEdit ? { undo: undoEdit } : undefined);
     }
   };
 
@@ -451,25 +541,32 @@ function GlobalSearchClient() {
 
   return (
     <div className="space-y-6 p-4 md:p-8 pt-6 animate-in fade-in duration-500 min-h-screen bg-muted/5">
-      <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-6 mb-6">
-        <div className="shrink-0 flex items-center gap-3">
-          <Globe className="w-8 h-8 text-blue-600" />
-          <div>
-            <h2 className="text-3xl md:text-4xl font-black tracking-tight text-foreground">Global Registry Search</h2>
-            <p className="text-muted-foreground mt-1 text-sm md:text-base">
+      <div className="mb-6 flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
+        <div className="flex min-w-0 shrink-0 items-center gap-3">
+          <Globe className="h-8 w-8 shrink-0 text-blue-600" />
+          <div className="min-w-0">
+            <h2 className="text-2xl font-black tracking-tight text-foreground sm:text-3xl md:text-4xl">Global Registry Search</h2>
+            <p className="mt-1 text-sm text-muted-foreground md:text-base">
               Querying {members.length.toLocaleString()} total operators across all routes.
             </p>
           </div>
         </div>
-        <div className="relative w-full xl:w-[32rem]">
+
+        <div className="w-full xl:w-[24rem] xl:shrink-0">
+          <div className="relative w-full">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
+              ref={searchInputRef}
               type="search"
               autoFocus
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search across all TODAs..."
-              className="h-12 border-2 border-blue-500/50 focus:border-blue-600 rounded-xl shadow-md font-bold text-lg focus:ring-4 focus:ring-blue-500/20"
+              title="Press / from anywhere on this page to jump here."
+              aria-label="Search every record in the municipality"
+              className="h-11 w-full rounded-lg border-2 border-blue-500/40 pl-9 pr-3 text-sm font-bold shadow-sm focus:border-blue-600 focus:ring-2 focus:ring-blue-500/20"
             />
+          </div>
         </div>
       </div>
 
@@ -496,29 +593,15 @@ function GlobalSearchClient() {
               </TableHeader>
               <TableBody>
                 {isLoading ? (
-                  Array.from({ length: 10 }).map((_, i) => (
-                    <TableRow key={`skeleton-${i}`} className="animate-pulse hover:bg-transparent">
-                      <TableCell className="pl-6"><div className="h-4 w-20 bg-muted/60 rounded" /></TableCell>
-                      <TableCell><div className="h-4 w-48 bg-muted/60 rounded mb-2"/><div className="h-3 w-24 bg-muted/60 rounded"/></TableCell>
-                      <TableCell><div className="h-6 w-24 bg-muted/60 rounded-md" /></TableCell>
-                      <TableCell><div className="h-4 w-24 bg-muted/60 rounded" /></TableCell>
-                      <TableCell><div className="h-6 w-24 bg-muted/60 rounded-full" /></TableCell>
-                      <TableCell>
-                         <div className="flex justify-center gap-1">
-                           <div className="h-8 w-8 bg-muted/60 rounded-md" />
-                           <div className="h-8 w-8 bg-muted/60 rounded-md" />
-                           <div className="h-8 w-8 bg-muted/60 rounded-md" />
-                           <div className="h-8 w-8 bg-muted/60 rounded-md" />
-                         </div>
-                      </TableCell>
-                    </TableRow>
-                  ))
+                  <TableSkeleton columns={6} rows={10} />
                 ) : paginatedMembers.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={6} className="h-[400px] text-center text-muted-foreground font-medium">
                       <div className="flex flex-col items-center justify-center">
                         <ArchiveX className="h-12 w-12 mb-3 opacity-20" />
-                        {deferredSearch ? "No global matches found for this query." : "Type a query to search the entire municipality."}
+                        {deferredSearch
+                          ? "No global matches found for this search."
+                          : "Type a name, SBN, plate, motor or route to search every TODA line."}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -689,80 +772,16 @@ function GlobalSearchClient() {
         </DialogContent>
       </Dialog>
 
-      {/* EDIT OPERATOR DIALOG */}
-      <Dialog open={isEditOpen} onOpenChange={setIsEditOpen}>
-        <DialogContent className="sm:max-w-[550px] shadow-2xl rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-2xl font-bold">Edit / Renew Operator</DialogTitle>
-            <DialogDescription>Update record details or clear fields to set as Vacant.</DialogDescription>
-          </DialogHeader>
-          {/* MTOP PREVIEW WHILE EDITING: a clerk who lands here from Search and
-              edits doesn't need to close the dialog and hunt for the eye icon —
-              this opens the same certificate preview from right inside the edit
-              form (request #3 from the office). */}
-          <div className="-mt-3">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => activeMember && handleOpenView(activeMember)}
-              disabled={!activeMember}
-              className="font-bold text-blue-600 hover:text-blue-700 hover:bg-blue-50 dark:hover:bg-blue-950/40 border-blue-200 dark:border-blue-900"
-              data-tip-below
-              data-tip="Opens the MTOP certificate preview for this operator, where you can print or download it."
-            >
-              <Shield className="mr-2 h-4 w-4" /> MTOP Certificate Preview
-            </Button>
-          </div>
-          <form onSubmit={handleSubmitForm} className="space-y-5 mt-2">
-            <div className="grid grid-cols-2 gap-5">
-              <div className="space-y-2">
-                <Label className="font-semibold flex justify-between">SBN No. <span className="text-blue-500 font-normal italic text-xs">Edit to Renew</span></Label>
-                <Input name="sbn_no" value={formData.sbn_no} onChange={handleInputChange} className="border-blue-500 bg-blue-50/50 dark:bg-blue-950/20 font-mono text-lg font-bold shadow-inner h-11 w-full" required />
-              </div>
-              <div className="space-y-2"><Label className="font-semibold">Plate No.</Label><Input name="plate_no" value={formData.plate_no} onChange={handleInputChange} placeholder="Leave blank if None" className="h-11 uppercase" /></div>
-            </div>
-            
-            <div className="space-y-2"><Label className="font-semibold">Operator Name</Label><Input name="operator_name" value={formData.operator_name} onChange={handleInputChange} placeholder="Leave blank for Vacant Slot" className="h-11 uppercase" /></div>
-            <div className="space-y-2">
-              <Label className="font-semibold flex justify-between items-center">
-                <span>Barangay <span className="text-[10px] text-muted-foreground font-normal ml-1">(* , NAIC, CAVITE is auto-added)</span></span>
-              </Label>
-              <Input name="address" value={formData.address} onChange={handleInputChange} placeholder="e.g. BANCAAN" className="h-11 uppercase" />
-            </div>
-            
-            <div className="grid grid-cols-2 gap-4">
-               <div className="space-y-2"><Label className="font-semibold">Make</Label><Input name="make" value={formData.make} onChange={handleInputChange} placeholder="e.g. HONDA" className="uppercase" /></div>
-               <div className="space-y-2"><Label className="font-semibold">Driving Route</Label><Input name="driving_route" value={formData.driving_route} onChange={handleInputChange} placeholder="Leave blank to inherit" className="uppercase" /></div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2"><Label className="font-semibold">Motor No.</Label><Input name="motor_no" value={formData.motor_no} onChange={handleInputChange} placeholder="Optional" className="uppercase" /></div>
-              <div className="space-y-2"><Label className="font-semibold">Chassis No.</Label><Input name="chassis_no" value={formData.chassis_no} onChange={handleInputChange} placeholder="Optional" className="uppercase" /></div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4 mt-2">
-                <div className="space-y-2">
-                    <Label className="font-semibold flex justify-between items-center">
-                      <span>Issue Date <span className="text-blue-500 font-normal italic text-[10px] ml-1">Optional Override</span></span>
-                      <button type="button" onClick={() => { const d = new Date(); setFormData({...formData, issue_date: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')}) }} className="text-[10px] bg-blue-100 text-blue-700 px-2 py-0.5 rounded border border-blue-200 hover:bg-blue-200 transition-colors font-bold shadow-sm cursor-pointer whitespace-nowrap">Set Today</button>
-                    </Label>
-                    <Input type="date" name="issue_date" value={formData.issue_date} onChange={handleInputChange} className="h-11 bg-background text-foreground" />
-                </div>
-                <div className="space-y-2">
-                    <Label className="font-semibold flex justify-between items-center">
-                      <span>Valid Until <span className="text-blue-500 font-normal italic text-[10px] ml-1">Optional Override</span></span>
-                      <button type="button" onClick={() => setFormData({...formData, valid_until: `${currentYear}-12-31`})} className="text-[10px] bg-blue-100 text-blue-700 px-2 py-0.5 rounded border border-blue-200 hover:bg-blue-200 transition-colors font-bold shadow-sm cursor-pointer whitespace-nowrap">Set Dec 31, {currentYear}</button>
-                    </Label>
-                    <Input type="date" name="valid_until" value={formData.valid_until} onChange={handleInputChange} className="h-11 bg-background text-foreground" />
-                </div>
-            </div>
-            <p className="text-xs text-muted-foreground mt-2 italic">* Leave dates blank to auto-generate for Renewals & Change Motor.</p>
-            <DialogFooter className="pt-4">
-              <Button type="submit" className="w-full h-11 text-md font-bold bg-blue-600 hover:bg-blue-700 transition-colors shadow-md text-white">Save Changes</Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {/* EDIT OPERATOR DIALOG: one shared component, so a TODA line and
+          Global Search cannot drift apart in fields or wording. */}
+      <RecordEditDialog
+        open={isEditOpen}
+        onOpenChange={setIsEditOpen}
+        form={formData}
+        onFormChange={(patch) => setFormData(prev => ({ ...prev, ...patch }))}
+        onSubmit={handleSubmitForm}
+        onShowPreview={() => { if (activeMember) handleOpenView(activeMember) }}
+      />
 
       {/* RECORD HISTORY DIALOG */}
       <Dialog open={isHistoryOpen} onOpenChange={setIsHistoryOpen}>
@@ -772,6 +791,30 @@ function GlobalSearchClient() {
               <DialogTitle className="text-2xl font-bold flex items-center gap-2"><History className="h-5 w-5 text-blue-600" /> Record History</DialogTitle>
               <DialogDescription className="mt-1">Action history for <span className="font-bold text-foreground">{activeMember?.operator_name || "VACANT"}</span></DialogDescription>
             </DialogHeader>
+            {/* RESTORE VIA HISTORY: a deleted record gets its way back from
+                inside its own history. Admin restores directly with a
+                reason; Clerk files a ticket; an open ticket shows "pending". */}
+            {restoreStatus?.is_deleted && (
+              <div className="mt-4 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-black text-amber-800 dark:text-amber-300">This record is deleted.</p>
+                  <p className="text-xs text-amber-700/80 dark:text-amber-400/80 font-medium mt-0.5">
+                    {restoreStatus.restore_requested
+                      ? "A restore request is already waiting for approval."
+                      : "Bring it back in the registry — or ask the Admin to."}
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  disabled={restoreBusy || restoreStatus.restore_requested}
+                  onClick={handleRequestRestore}
+                  className="shrink-0 font-bold bg-blue-600 hover:bg-blue-700 text-white border-none shadow-sm"
+                >
+                  {restoreBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                  {restoreStatus.restore_requested ? "Restore pending approval" : restoreStatus.current_role === "Admin" ? "Restore now" : "Request Restore"}
+                </Button>
+              </div>
+            )}
           </div>
           <div className="p-6 overflow-y-auto custom-scrollbar">
             <div className="space-y-6">
@@ -790,6 +833,24 @@ function GlobalSearchClient() {
                   <div className="mt-2.5 bg-muted/30 p-3 rounded-lg text-sm border border-border/40 text-foreground/80 leading-relaxed shadow-sm font-medium">
                     {log.details}
                   </div>
+                  {/* UNDO PER EDIT: every entry that changed the record saved
+                      its own "before" values on the server, so each one can be
+                      undone on its own, same as on a TODA page. */}
+                  {log.before_values && activeMember && (
+                    <div className="mt-2 flex items-center justify-between gap-3">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={revertingLogId === log.id}
+                        onClick={() => { void handleRevertEdit(activeMember.id, log.id); }}
+                        className="h-8 text-xs font-bold border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 hover:text-amber-800 dark:hover:text-amber-200"
+                      >
+                        {revertingLogId === log.id ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : <Undo2 className="w-3.5 h-3.5 mr-1.5" />}
+                        Undo this edit
+                      </Button>
+                      <span className="text-[11px] text-muted-foreground font-medium text-right">Puts the record back to its values before this entry.</span>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -805,7 +866,7 @@ function GlobalSearchClient() {
               <Download className="h-5 w-5 text-orange-500" /> Re-download File?
             </DialogTitle>
             <DialogDescription className="text-sm mt-2 font-medium">
-              You have already downloaded <span className="font-bold text-foreground">"{pendingDownload?.name}"</span> during this session. Do you want to download it again?
+              You have already downloaded <span className="font-bold text-foreground">&ldquo;{pendingDownload?.name}&rdquo;</span> during this session. Do you want to download it again?
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="mt-4 flex gap-2">
@@ -827,9 +888,11 @@ function GlobalSearchClient() {
       </Dialog>
 
       {/* CUSTOM TOAST CONTAINER */}
-      <div className="fixed bottom-6 right-6 z-[9999] flex flex-col gap-2 pointer-events-none">
+      {/* Toasts stay inside the window: a fixed right-6 bubble with a long
+          filename used to run past the left edge of a small window. */}
+      <div className="pointer-events-none fixed inset-x-3 bottom-3 z-[9999] flex flex-col gap-2 sm:inset-x-auto sm:bottom-6 sm:right-6 sm:max-w-md">
         {toasts.map(toast => (
-          <div key={toast.id} className={`pointer-events-auto flex items-center gap-2 px-4 py-3 rounded-lg shadow-lg border text-sm font-bold animate-in slide-in-from-right-8 fade-in duration-300 ${toast.type === 'success' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-red-50 text-red-800 border-red-200'}`}>
+          <div key={toast.id} className={`pointer-events-auto flex w-full items-center gap-2 px-4 py-3 rounded-lg shadow-lg border text-sm font-bold animate-in slide-in-from-right-8 fade-in duration-300 ${toast.type === 'success' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-red-50 text-red-800 border-red-200'}`}>
             {toast.type === 'success' ? <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0" /> : <XCircle className="h-5 w-5 text-red-500 shrink-0" />}
             <span className="flex-1">{toast.message}</span>
             {toast.undo && (
@@ -850,7 +913,12 @@ function GlobalSearchClient() {
 
 export default function SearchPage() {
   return (
-    <Suspense fallback={<div className="h-screen w-full flex items-center justify-center"><Loader2 className="animate-spin w-10 h-10 text-blue-600" /></div>}>
+    <Suspense fallback={
+      <div className="space-y-6 p-4 md:p-8 pt-6">
+        <PageHeaderSkeleton />
+        <div className="h-[500px] animate-pulse rounded-2xl border border-border bg-muted/40" />
+      </div>
+    }>
       <GlobalSearchClient />
     </Suspense>
   )

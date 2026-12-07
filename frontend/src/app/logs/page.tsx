@@ -5,8 +5,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
-import { History, ArchiveX, CheckCircle2, XCircle, X, Loader2, Filter, Search, ArrowUpDown, Download, RotateCcw } from "lucide-react"
+import { History, ArchiveX, CheckCircle2, XCircle, X, Loader2, Filter, ArrowUpDown, Download, RotateCcw } from "lucide-react"
 import { API_URL, fetchWithAuth } from "@/lib/api"
+import { loadJson } from "@/lib/load"
 import { confirmDialog } from "@/components/ui/confirm-dialog"
 
 interface LogEntry {
@@ -30,6 +31,19 @@ interface Toast {
   id: number;
   message: string;
   type: 'success' | 'error';
+}
+
+interface LogsPage {
+  items: LogEntry[];
+  total: number;
+}
+
+function logsQuery(page: number, size: number, route: string, action: string, search: string): string {
+  const params = new URLSearchParams({ page: String(page), page_size: String(size) });
+  if (route !== "ALL") params.set("route", route);
+  if (action !== "ALL") params.set("action", action);
+  if (search) params.set("search", search);
+  return params.toString();
 }
 
 export default function AuditLogsPage() {
@@ -98,50 +112,44 @@ export default function AuditLogsPage() {
     return () => clearTimeout(handler);
   }, [search]);
 
-  useEffect(() => {
+  // React's documented "adjusting state when props change" pattern: the page
+  // resets to the first one while rendering after a filter change, instead of
+  // in an effect that would render the old page first.
+  const filterKey = `${routeFilter}\u0000${actionFilter}`;
+  const [lastFilterKey, setLastFilterKey] = useState(filterKey);
+  if (filterKey !== lastFilterKey) {
+    setLastFilterKey(filterKey);
     setCurrentPage(1);
-  }, [routeFilter, actionFilter]);
-
-  const fetchLogs = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      let url = `${API_URL}/logs?page=${currentPage}&page_size=${rowsPerPage}`;
-      
-      if (routeFilter !== "ALL") url += `&route=${encodeURIComponent(routeFilter)}`;
-      if (actionFilter !== "ALL") url += `&action=${encodeURIComponent(actionFilter)}`;
-      if (deferredSearch) url += `&search=${encodeURIComponent(deferredSearch)}`;
-      
-      const response = await fetchWithAuth(url);
-      if (response.ok) {
-        const data = await response.json();
-        setLogs(data.items || []);
-        setTotalLogs(data.total || 0);
-      } else {
-        showToast("Failed to fetch system logs.", "error");
-      }
-    } catch (error) {
-      console.error(error);
-      showToast("Network error. Please check your connection.", "error");
-    } finally {
-      setIsLoading(false);
-    }
-  }, [currentPage, rowsPerPage, routeFilter, actionFilter, deferredSearch, showToast]);
+  }
 
   useEffect(() => {
-    fetchLogs();
-  }, [fetchLogs]);
+    let cancelled = false;
+    loadJson<LogsPage>(`${API_URL}/logs?${logsQuery(currentPage, rowsPerPage, routeFilter, actionFilter, deferredSearch)}`)
+      .then(result => {
+        if (cancelled) return;
+        if (result.kind === "ok") {
+          setLogs(result.data.items || []);
+          setTotalLogs(result.data.total || 0);
+        } else if (result.kind === "refused") {
+          showToast("Failed to fetch system logs.", "error");
+        } else {
+          showToast("Network error. Please check your connection.", "error");
+        }
+      })
+      .finally(() => { if (!cancelled) setIsLoading(false); });
+    return () => { cancelled = true; };
+  }, [currentPage, rowsPerPage, routeFilter, actionFilter, deferredSearch, showToast]);
 
   const handleExportLogs = async () => {
     setIsExporting(true);
     try {
-        let url = `${API_URL}/export/logs?`;
         const params = new URLSearchParams();
         
         if (routeFilter !== "ALL") params.append("route", routeFilter);
         if (actionFilter !== "ALL") params.append("action", actionFilter);
         if (deferredSearch) params.append("search", deferredSearch);
         
-        const response = await fetchWithAuth(`${url}${params.toString()}`);
+        const response = await fetchWithAuth(`${API_URL}/export/logs?${params.toString()}`);
         if (response.ok) {
             const blob = await response.blob();
             const objUrl = window.URL.createObjectURL(blob);
@@ -161,7 +169,7 @@ export default function AuditLogsPage() {
         } else {
             showToast("Failed to export logs.", "error");
         }
-    } catch (error) {
+    } catch {
         showToast("Network error while exporting.", "error");
     } finally {
         setIsExporting(false);

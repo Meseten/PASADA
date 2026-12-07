@@ -81,9 +81,11 @@ November 21, 2026; the current values and the executed results are listed in
 `CURRENT_STATE.md` and `docs/TESTING_AUDIT.md`.
 
 ```bash
-# Backend: 205 tests across 24 files (endpoints, PIN pairing, sync security,
+# Backend: 233 tests across 25 files (endpoints, PIN pairing, sync security,
 # business logic, uploads, performance incl. 50k scale, backup restore,
-# protocol version, migration, restore flow)
+# protocol version, migration, restore flow). The two performance tests are
+# timing budgets: on a loaded 2-core machine they miss (measured 0.46s vs
+# the 0.300s write budget, 19.9s vs the 15s 50k budget); run them alone.
 cd pasada/backend
 source venv/bin/activate
 pytest                        # full suite
@@ -98,8 +100,8 @@ npx vitest run
 npx tsc --noEmit
 ```
 
-The main backend test files and what they pin. The suite has 24 files and 205
-tests; the table shows the ones that cover the risky paths. SBN below means the
+The main backend test files and what they pin. The suite has 25 files, 229 test functions and
+233 collected items; the table shows the ones that cover the risky paths. SBN below means the
 Sangguniang Bayan Number, the franchise number assigned to one tricycle slot:
 
 | File | Pins |
@@ -176,6 +178,163 @@ the per-request log back for wire-level debugging, run with:
 ```bash
 PASADA_HTTP_ACCESS_LOG=1 XDG_DATA_HOME=/tmp/pasada-dev python main.py
 ```
+
+## 7c. One file to open and close (no install)
+
+The Linux build is an **AppImage**: a single file you double-click. Nothing is
+installed, no password is asked, and deleting the file removes the app.
+
+```bash
+cd pasada/frontend
+export PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH"
+npm run build:linux        # finish with: Built: .../PASADA_<version>_amd64.AppImage
+chmod +x src-tauri/target/release/bundle/appimage/PASADA_*_amd64.AppImage
+./src-tauri/target/release/bundle/appimage/PASADA_*_amd64.AppImage
+```
+
+That is `scripts/build-linux-appimage.sh`, which also finishes the packaging
+by hand because Tauri's own AppImage step fails on this machine in three
+places. linuxdeploy needs FUSE (the script sets
+`APPIMAGE_EXTRACT_AND_RUN=1`). linuxdeploy then walks the bundled Python
+sidecar and aborts at `_internal/libgfortran-040039e1.so.5.0.0`, whose
+`libquadmath-96973f99.so.0.0.0` dependency the scipy wheel does not ship, so
+Tauri reports `failed to bundle project: failed to run linuxdeploy` before it
+writes any updater artifact. Finally the desktop file asks for `Icon=app`
+while the staging folder ships `PASADA.png` (the script copies it to
+`app.png`). The script also stops, without packaging, when the Tauri step
+failed before it produced a fresh app, so a staging folder left by an earlier
+run can never ship old code. `npm run build:linux:deb` still makes the
+installable `.deb` when you actually want an installed copy.
+
+Because the linuxdeploy failure lands before the updater bundle exists,
+`npm run build:linux` on this machine leaves only the bare AppImage. A release
+needs `PASADA_<ver>_amd64.AppImage.tar.gz` plus its `.sig`, and those two files
+are made from the finished AppImage with the same operations Tauri's bundler
+performs: tar the AppImage, then sign the tarball. The exact commands are in
+`RELEASE.md` step 3. CI relies on the bundler doing this itself, so check the
+`release-linux` job log: the same error there means no updater artifact was
+uploaded.
+
+If the AppImage asks for FUSE on another computer, run it with
+`./PASADA_*.AppImage --appimage-extract-and-run` once; nothing is installed
+either way.
+
+The app also turns off WebKitGTK's DMA-BUF renderer on Linux unless you set
+`WEBKIT_DISABLE_DMABUF_RENDERER` yourself, so a computer with the newer
+WebKitGTK 2.52 draws the window instead of showing black.
+
+## 7d. Every window size
+
+PASADA is a desktop app: `src-tauri/tauri.conf.json` opens the window at
+1280×720, maximized, and refuses to shrink it below 1024×640. There is no
+phone layout and no mobile drawer, on any monitor.
+
+`e2e/responsive.spec.ts` loads the dashboard, global search, a TODA line,
+settings and activity history at the smallest allowed window (1024 px), the
+default window (1280 px), 1366, 1920 and 2560 px wide, and fails if any of
+them scrolls sideways or puts content outside the window. It also pins the
+two export buttons inside their card at every size, and proves the sidebar
+still navigates at 1024 px, the tightest the window can get.
+
+```bash
+cd pasada/frontend
+npx playwright test --project=chromium   # 8 tests: 4 core flows + 4 window tests
+```
+
+## 7e. Peer-to-peer sync without internet
+
+The office LAN does not need an internet connection: discovery, pairing and
+the signed pulls all run on UDP 54321 and TCP 43888 between the computers.
+Two isolated Linux network namespaces joined by a veth pair (which have no
+route off the machine at all) are enough to verify that end to end:
+
+```bash
+# two real engines, no internet: each node only sees the other
+unshare -rmn --fork bash -s <<'EOF'
+mount -t tmpfs tmpfs /run && mkdir -p /run/netns
+ip netns add n1 && ip netns add n2
+ip link add v1 type veth peer name v2
+ip link set v1 netns n1 && ip link set v2 netns n2
+ip netns exec n1 ip addr add 10.9.1.1/24 dev v1 && ip netns exec n1 ip link set v1 up
+ip netns exec n1 ip link set lo up && ip netns exec n1 ip route add default dev v1
+ip netns exec n2 ip addr add 10.9.1.2/24 dev v2 && ip netns exec n2 ip link set v2 up
+ip netns exec n2 ip link set lo up && ip netns exec n2 ip route add default dev v2
+EOF
+```
+
+Measured on December 4, 2026: the two engines discovered each other, shared
+the cluster key automatically, and each held the other's record after three
+10-second cycles (~15 s). The same run with one node advertising a wrong
+network-card address (`PASADA_SYNC_LOCAL_IP=10.9.9.9`, as a laptop with a
+VPN or Docker adapter does) failed in both directions before the fix in
+0.82.14: peers registered the address the packet really came from, and the
+pull endpoint accepted the address it was addressed on, after which the same
+run synced in two cycles. An ordinary Wi-Fi router can still block
+device-to-device traffic (guest network, "client isolation"); that is a
+router setting, not an app failure, and Test computers now names the
+timeouts it causes.
+
+## 7f. The packaged build itself
+
+Everything above runs the source tree. To prove the two assembled pieces — the
+PyInstaller sidecar and the AppImage around it — rebuild both and smoke the
+built stack:
+
+```bash
+cd pasada/backend
+venv/bin/pyinstaller --clean --noconfirm pasada-backend.spec
+rm -rf ../frontend/src-tauri/backend && mkdir -p ../frontend/src-tauri/backend
+cp -r dist/pasada-backend/. ../frontend/src-tauri/backend/
+
+cd ../frontend
+bash scripts/build-linux-appimage.sh   # ends with: Built: .../PASADA_<version>_amd64.AppImage
+```
+
+The sidecar copy must come before the AppImage build: `tauri.conf.json` ships
+`src-tauri/backend/` as a bundle resource, so building first would pack the
+previous engine.
+
+`e2e/packaged-smoke.spec.ts` covers the four surfaces that only exist once the
+app is assembled: Settings writing the shared record preferences, a TODA line
+listing its records, the Summary dialog, and the update card. Give it the
+bundled binary and it talks to that executable instead of `uvicorn`, so a
+missing hidden import or bundled template fails here:
+
+```bash
+PASADA_E2E_BACKEND_BIN="$PWD/src-tauri/backend/pasada-backend" \
+  npx playwright test --project=chromium e2e/packaged-smoke.spec.ts
+```
+
+Run against 0.82.14 on December 6, 2026: 4 passed, twice, the second time
+against a freshly rebuilt sidecar (`sha256
+435f4ec7cad4bfdc0485384016236df5630ad90c9e15ead9ec4975745f066a1e`). The
+`webkit` project needs `npx playwright install webkit` first; the machine that
+built 0.82.14 did not have it, so the WebKit run was not made.
+
+The AppImage window itself can only be checked by eye or by a virtual display.
+A headless boot, useful when no one is at the computer, looks like this:
+
+```bash
+Xvfb :98 -screen 0 1440x900x24 &
+DISPLAY=:98 APPIMAGE_EXTRACT_AND_RUN=1 PASADA_DATA_DIR=/tmp/pasada-img-smoke \
+  ./src-tauri/target/release/bundle/appimage/PASADA_*_amd64.AppImage &
+curl http://127.0.0.1:43888/health      # {"status":"online"}
+xwininfo -root -tree -display :98       # a 1280x720 "PASADA" window
+```
+
+The shell log should name the sidecar it launched
+(`launching onedir backend at .../usr/lib/PASADA/backend/pasada-backend`)
+followed by `port reachable; emitting ready`. Repeated on December 6, 2026 with
+the rebuilt AppImage: `/health` answered `{"status":"online"}`, `xwininfo`
+listed a 1280x720 `PASADA` window, and a frame captured with
+`ffmpeg -f x11grab -video_size 1440x900 -i :98 -frames:v 1 shot.png` showed
+the login screen instead of a black window. `scrot` and ImageMagick are not
+installed on this machine, ffmpeg is. The `pasada-backend` inside the AppImage
+hashes to the same file PyInstaller just produced, which is how you know the
+packaged engine is the new one. Nothing there clicks buttons, so Settings, a
+TODA line, the Summary dialog and the update card inside the real Tauri window
+stay a manual check; the smoke above proves the same code and the same engine
+over the browser engines instead.
 
 ## 8. Stop everything
 

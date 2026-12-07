@@ -1,95 +1,122 @@
-# PASADA UPDATER — GO-LIVE RUNBOOK
+# PASADA UPDATER — GO-LIVE AND OPERATIONS RUNBOOK
 
-*Status: this runbook was written for the v0.82.5 pipeline and verified on October
-13, 2026. The current release is 0.82.14 (November 20, 2026). Repository visibility
-was not re-checked when the release number was updated, so confirm whether the flip
-described below has already happened before repeating it.*
+*Re-verified December 6, 2026: the repository is **public** (`https://github.com/Meseten/PASADA`
+answers 200), and the updater manifest is reachable at
+`https://github.com/Meseten/PASADA/releases/latest/download/latest.json`
+(302 to the asset, then 200). The newest published release is **v0.82.15** and
+its manifest still carries **only** `windows-x86_64`.*
 
-The runbook is for the day this repository goes public. Everything below was
-verified on the v0.82.5 release pipeline. The condition that stops updates is that
-GitHub returns 404 to anonymous reads when a repository is private, and office
-machines read anonymously.
+This document records what the update pipeline is, what is verified, and what
+still has to happen before a Linux office machine can update itself.
 
-## What should already have happened by v0.82.5 (verified 2026-10-13; the same steps produced every release up to 0.82.14)
+## What exists and works today
 
-- Every push to `main` bumps the patch version from `.github/version.txt`
-  (`0.82.5`), stamps it into `frontend/src-tauri/tauri.conf.json`, `Cargo.toml`,
-  and `APP_VERSION` on the settings page, tags `v<version>`, builds the signed
-  NSIS installer, and publishes the release — all in
-  `.github/workflows/release.yml`. This ran green: tag `v0.82.5`, assets
-  `PASADA_0.82.5_x64-setup.exe(.sig)` and the `.msi` pair, plus `latest.json`
-  (696 bytes) whose manifest carries a `windows-x86_64` entry with signature
-  and download URL.
-- The updater manifest endpoint is
-  `https://github.com/Meseten/PASADA/releases/latest/download/latest.json`
-  (`frontend/src-tauri/tauri.conf.json` → `plugins.updater.endpoints`), the
-  minisign public key is embedded beside it, and `createUpdaterArtifacts: true`
-  produces the `.sig` sidecars the manifest embeds.
+- Every push to `main` releases. `.github/workflows/release.yml` runs five
+  jobs: `verify` (lint, typecheck, vitest, next build, pytest, Playwright, and
+  the version guard), `prepare` (bump, stamp all four version fields, tag),
+  `release-windows` (signed NSIS + MSI), `release-linux` (signed AppImage and
+  the `.AppImage.tar.gz` updater bundle), and `publish` (one `latest.json`,
+  then the GitHub Release).
+- `latest.json` is built by `frontend/scripts/build-latest-json.mjs`. The
+  publish job calls it with `--require windows-x86_64 --require linux-x86_64`,
+  so a release cannot go out with one platform silently missing. Each entry
+  points at a signed artifact and embeds that artifact's minisign signature.
+- The manifest endpoint and the minisign public key live in
+  `frontend/src-tauri/tauri.conf.json` (`plugins.updater`).
+  `createUpdaterArtifacts: true` produces the `.sig` sidecars the manifest
+  embeds. On Linux the updater artifact is `PASADA_<ver>_amd64.AppImage.tar.gz`
+  (plus `.sig`), not the bare `.AppImage`. On a machine where Tauri's bundling
+  step stops at linuxdeploy, `build:linux` produces only the AppImage, so the
+  tarball is made and signed with `tar` plus `npx tauri signer sign` as
+  `RELEASE.md` step 3 describes. Without that step the manifest has no
+  `linux-x86_64` entry, and the publish job's `--require linux-x86_64` refuses
+  to write it.
 - The app side is complete: `check_for_app_update` (version probe only, never
-  downloads), `prepare_app_update` (background download + signature verify,
-  cached for install), `install_app_update` (kill sidecar → install → restart)
-  in `frontend/src-tauri/src/lib.rs`, driven by the Settings ▸ App Updates card
-  (`src/app/settings/UpdateCard.tsx`) with the check-schedule and install-
-  preference selectors, idle-install guard, and plain-language error mapping.
+  downloads), `prepare_app_update` (background download plus signature
+  verification, cached for install), and `install_app_update` (kill sidecar,
+  install, restart) in `frontend/src-tauri/src/lib.rs`, driven by the Settings
+  ▸ App Updates card (`src/app/settings/UpdateCard.tsx`).
+- Four version fields must agree: `tauri.conf.json`, `Cargo.toml`,
+  `APP_VERSION` on the settings page, and `.github/version.txt`.
+  `npm run check:versions` fails when they do not, and CI runs it before
+  anything is built and again after stamping.
 
-## The blocker and the flip
+## The one remaining gap: no Linux package in the newest release
 
-The repo is private today, so anonymous `releases/latest/download/latest.json`
-answers 404 and every installed app reports "No update was found to compare
-with". That error message is CORRECT behavior, not a bug.
+The v0.82.15 release was published by the previous workflow, which built
+Windows only. Its `latest.json` therefore has a single `platforms` key:
 
-Going public is the entire fix — no code changes, no manifest rewrite, no
-re-release needed. The v0.82.5 assets become readable the moment the repo is
-public, and the next push to `main` releases exactly as before.
+```json
+{ "platforms": { "windows-x86_64": { "signature": "...", "url": ".../PASADA_0.82.15_x64-setup.exe" } } }
+```
 
-Flip-day, in Settings ▸ General ▸ Danger Zone on github.com: change visibility
-to Public. Done.
+Consequences, both correct behaviour rather than bugs:
 
-## 5-minute go-live checklist (do this once)
+- **Windows installs** at 0.82.14 or older find 0.82.15 and update normally.
+- **Linux installs** at 0.82.14 load the manifest, find no `linux-x86_64`
+  entry, and the card says a package has not been published for this operating
+  system. Nothing is downloaded or changed.
 
-1. On an office machine (or any Windows box outside your LAN) with an older
-   PASADA installed (v0.82.4 or earlier is ideal — anything below the newest
-   release tag), open PASADA.
-2. Settings ▸ App Updates ▸ **Check for Updates**. Expected within ~10 s:
-   the blue "New version found: 0.82.14" badge, or whatever the newest tag is — NOT the network-blame message.
-   Press **Install** and let the machine restart into the new version.
-3. After restart, verify Help/Settings shows the new `APP_VERSION`.
-4. Press Check once more: expected is the green "Up to date" badge.
-5. One negative path worth 30 seconds: unplug the internet, press Check,
-   confirm you get the friendly "could not reach the update page" line, then
-   reconnect. Nothing should have been downloaded or changed.
+The next release produced by the current workflow closes this, because
+`publish` refuses to run without both platform entries.
+
+## The flip that already happened
+
+The old blocker was repository visibility: while the repo was private, GitHub
+answered 404 to anonymous reads and every install reported "No update was
+found to compare with". The repository is public now, so that is resolved. No
+code change was needed for it.
+
+## 5-minute go-live checklist (run it after the next release)
+
+Run this once per operating system you actually deploy.
+
+1. Install the **previous** version on a test machine (0.82.14 is ideal today).
+2. Settings ▸ App Updates ▸ **Check for Updates**. Expected within about ten
+   seconds: a blue "New version found" badge naming the newest tag, not the
+   network-blame message.
+3. Press **Install**. Expected: download, signature verification, PASADA
+   restarts into the new version.
+4. Confirm Settings shows the new `APP_VERSION`.
+5. Press Check once more: expected is the green "Up to date" badge.
+6. Negative path, thirty seconds: disconnect the network, press Check, confirm
+   the friendly "could not reach the update page" line, reconnect. Nothing
+   should have been downloaded or changed.
+7. Linux only: confirm the release page carries
+   `PASADA_<ver>_amd64.AppImage.tar.gz` **and** its `.sig`, and that the
+   manifest lists `linux-x86_64`. Then repeat steps 2 to 5 with the AppImage.
 
 ## If the check fails after the flip
 
-- "No update was found to compare with" on a machine ALREADY at the newest
-  release is correct ("Up to date" is what it means there).
-- That message on a machine at an OLD version means GitHub still isn't serving
-  the manifest: check `https://github.com/Meseten/PASADA/releases/latest/`
-  in a signed-out (private) browser window. If the page 404s, visibility
-  didn't take effect; if the page is empty of `latest.json`, the last release
-  workflow run failed — check the Actions tab before touching anything in the
-  repo.
-- A red "could not be proven official" means signature/key mismatch: do NOT
-  try to force it. The build key and the embedded pubkey (`tauri.conf.json`
-  → `plugins.updater.pubkey`) must come from the same `tauri signer generate`
-  pair; the CI secrets (`TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]`) hold the
-  signing half.
-- Offline offices: nothing here requires them to change. LAN copies of the
-  `...-setup.exe` installer keep working; the updater only ever talks to
-  GitHub when someone presses Check (or the daily/weekly schedule fires).
+- "No update was found to compare with" on a machine already at the newest
+  release is correct. That message means "up to date" there.
+- The same message on an OLD version means GitHub is not serving the manifest.
+  Open `https://github.com/Meseten/PASADA/releases/latest/` in a signed-out
+  browser window. If that 404s, visibility regressed. If `latest.json` is
+  missing from the release, the last workflow run failed; check the Actions
+  tab before changing anything.
+- "No update package has been published for this operating system" on Linux
+  means the newest release predates the two-platform workflow. Wait for the
+  next release, or install that release by hand from the release page.
+- A red "could not be proven official" means a signature or key mismatch. Do
+  not force it. The build key and the embedded pubkey must come from the same
+  `tauri signer generate` pair, and the CI secrets
+  (`TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]`) hold the signing half.
+- Offline offices need nothing here. The updater only talks to GitHub when
+  someone presses Check (or the daily or weekly schedule fires), and LAN
+  copies of the installers keep working.
 
 ## Standing notes
 
-- The office's SQLite data lives OUTSIDE the app folder; install/uninstall/
-  update never touches it. That is asserted by the data-dir layout
-  (`PASADA_DATA_DIR` in `backend/database.py`) and is the reason updates are
-  safe on records.
-- `latest.json` lists ONLY the Windows package today. The Linux Tauri build is
-  desktop-runnable but the updater's platform lookup returns "no package for
-  this operating system" and the card says so plainly — expected until a Linux
-  artifact is added to the release workflow.
-- Repo events to watch once, in the Actions tab: `Release PASADA` on the next
-  `main` push after the flip should go green end-to-end (version bump →
-  PyInstaller backend → signed Tauri build → release publish). If it fails at
-  "Generate latest.json", the previous run's artifacts are intact and no
-  published release was corrupted.
+- The office's SQLite data lives outside the app folder, so install, uninstall
+  and update never touch it. This is asserted by the data-dir layout
+  (`PASADA_DATA_DIR` in `backend/database.py`) and is why updates are safe on
+  records.
+- The AppImage updater replaces the running AppImage file. If the office runs
+  PASADA from a read-only location such as a mounted share, the install step
+  fails and that machine must be updated by hand from the release page.
+- Watch one run in the Actions tab after merging: `Release PASADA` should go
+  green through version bump, PyInstaller sidecar, both signed platform
+  builds, the merged manifest, and the release publish. If it fails at
+  "Build latest.json for every platform", the previous release is untouched
+  and still serving.

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { ArchiveX, Search, AlertTriangle, Loader2, Download, Eye, FileText, Printer, ArrowUpDown, Filter, Shield, X, CheckCircle2, XCircle, Undo2, ChevronUp, ChevronDown } from "lucide-react";
+import { ArchiveX, AlertTriangle, Loader2, Download, Eye, FileText, Printer, ArrowUpDown, Filter, Shield, X, CheckCircle2, XCircle, Undo2, ChevronUp, ChevronDown } from "lucide-react";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,9 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { API_URL, fetchWithAuth } from "@/lib/api";
+import { loadJson } from "@/lib/load";
+import { useStoredString } from "@/lib/client-store";
+
 
 interface FranchiseRecord {
     id: string;
@@ -62,7 +65,7 @@ export default function InactiveLines() {
     const [deletedLoaded, setDeletedLoaded] = useState(false);
     const [restoringId, setRestoringId] = useState<string | null>(null);
     const [filingRestore, setFilingRestore] = useState(false);
-    const [isAdmin, setIsAdmin] = useState(false);
+    const isAdmin = useStoredString(["pasada_role"], "")[0] === "Admin";
 
     const showToast = useCallback((message: string, type: 'success' | 'error' = 'success') => {
         const id = Date.now();
@@ -82,29 +85,42 @@ export default function InactiveLines() {
         }
     };
 
+    // A 4xx/5xx is not a network failure and stays quiet; only an unreachable
+    // server is logged and reported.
     const fetchInactive = useCallback(async () => {
-        try {
-            const res = await fetchWithAuth(`${API_URL}/franchise/status/inactive`);
-            if (res.ok) setRecords(await res.json());
-        } catch (e) {
-            console.error("Failed to fetch inactive operators", e);
+        const result = await loadJson<FranchiseRecord[]>(`${API_URL}/franchise/status/inactive`);
+        if (result.kind === "ok") setRecords(result.data);
+        else if (result.kind === "unreachable") {
+            console.error("Failed to fetch inactive records", result.error);
             showToast("Failed to fetch inactive records.", "error");
-        } finally {
-            setLoading(false);
         }
+        setLoading(false);
     }, [showToast]);
 
     useEffect(() => {
-        fetchInactive();
-    }, [fetchInactive]);
+        let cancelled = false;
+        loadJson<FranchiseRecord[]>(`${API_URL}/franchise/status/inactive`)
+            .then(result => {
+                if (cancelled) return;
+                if (result.kind === "ok") setRecords(result.data);
+                else if (result.kind === "unreachable") {
+                    console.error("Failed to fetch inactive records", result.error);
+                    showToast("Failed to fetch inactive records.", "error");
+                }
+            })
+            .finally(() => { if (!cancelled) setLoading(false); });
+        return () => { cancelled = true; };
+    }, [showToast]);
 
-    useEffect(() => {
+    // React's documented "adjusting state when props change" pattern: the page
+    // resets to the first one while rendering after a filter change, instead of
+    // in an effect that would render the old page first.
+    const filterKey = `${search}\u0000${routeFilter}\u0000${sortBy}`;
+    const [lastFilterKey, setLastFilterKey] = useState(filterKey);
+    if (filterKey !== lastFilterKey) {
+        setLastFilterKey(filterKey);
         setCurrentPage(1);
-    }, [search, routeFilter, sortBy]);
-
-    useEffect(() => {
-        setIsAdmin((localStorage.getItem("pasada_role") || "") === "Admin");
-    }, []);
+    }
 
     const uniqueRoutes = Array.from(new Set(records.map(r => r.route))).sort();
 
@@ -594,7 +610,7 @@ export default function InactiveLines() {
                             <Download className="h-5 w-5 text-orange-500" /> Re-download File?
                         </DialogTitle>
                         <DialogDescription className="text-sm mt-2 font-medium">
-                            You have already downloaded <span className="font-bold text-foreground">"{pendingDownload?.name}"</span> during this session. Do you want to download it again?
+                            You have already downloaded <span className="font-bold text-foreground">&ldquo;{pendingDownload?.name}&rdquo;</span> during this session. Do you want to download it again?
                         </DialogDescription>
                     </DialogHeader>
                     <DialogFooter className="mt-4 flex gap-2">

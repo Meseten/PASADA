@@ -1,14 +1,24 @@
 # 25010 Characteristic: Reliability
 
 import pandas as pd #data manipulation and data analysis
-import numpy as np #fast computing
-from sklearn.cluster import KMeans #machine learning
-from sklearn.preprocessing import StandardScaler
-from sklearn.metrics import silhouette_score, davies_bouldin_score, calinski_harabasz_score
 from sqlalchemy.orm import Session #to talk to database(alchemy)
 from sqlalchemy import func
 from database import FranchiseRecord, RouteData #eto lang need for clustering since route data and franchise records lang need icompute to determine whether the route is saturated or not
 import traceback
+
+# sklearn drags scipy.stats behind it, and that import measured ~3 s of every
+# cold engine boot (python -X importtime). Boot does not need it, so a daemon
+# thread in the startup imports it while the window connects, and the estimate
+# path (GET /predict/{route}) calls the same loader on a cache miss. Python's
+# import lock serialises concurrent first calls and caches the modules, so later
+# calls are dict lookups. PyInstaller still bundles it: the freezer reads
+# imports inside functions too.
+def load_sklearn():
+    """Imports sklearn. Called by the startup warm-up and on an estimate."""
+    from sklearn.cluster import KMeans #machine learning
+    from sklearn.preprocessing import StandardScaler
+    from sklearn.metrics import silhouette_score, davies_bouldin_score, calinski_harabasz_score
+    return KMeans, StandardScaler, silhouette_score, davies_bouldin_score, calinski_harabasz_score
 
 # PERFORMANCE CACHE
 # serves as in-memory dictionary for the route cache, para hindi laging paulit-uit and computation kada efresh at mas bumilis ang performance and databse reads
@@ -24,6 +34,56 @@ def invalidate_ml_cache(route: str = None):
             del _ML_CACHE[route_upper]
     else:
         _ML_CACHE.clear()
+
+# A daily boarding count is checked against the resident population the route
+# serves. The band below is a design threshold chosen by the researchers and
+# anchored to published person-trip rates, where Manila recorded 2.2 trips per
+# person per day and the highest city compared recorded 3.0 (JICA, 2015). A
+# count above 3.0 is therefore far outside anything observed, and 0.05 marks a
+# count too thin to be a full day.
+# Population is not in the index; it exists to catch counts like these.
+PLAUSIBLE_MIN = 0.05
+PLAUSIBLE_MAX = 3.0
+
+
+def _plausibility(boardings, population):
+    """Return (verdict, boardings per resident, note) for one route."""
+    if population is None or float(population) <= 0:
+        return "UNCHECKED", None, ""
+    per_resident = boardings / float(population)
+    if per_resident > PLAUSIBLE_MAX:
+        return "HIGH", per_resident, (
+            f"{per_resident:.2f} boardings per resident per day sits above the "
+            "3.0 design ceiling of this check, so re-count the route before "
+            "trusting its tier."
+        )
+    if per_resident < PLAUSIBLE_MIN:
+        return "LOW", per_resident, (
+            f"{per_resident:.3f} boardings per resident per day, below the "
+            "0.05 design floor of this check. The diary may have missed part "
+            "of this route, so re-count before trusting its tier."
+        )
+    return "OK", per_resident, ""
+
+
+def _unclassified(fleet_size):
+    """The payload for a route that has no usable measurement."""
+    return [{
+        "forecast_period": "UNCLASSIFIED: No commuter count recorded yet",
+        "expected_renewals": int(fleet_size),
+        "model_confidence": "Not classified",
+        "silhouette": 0.0,
+        "davies_bouldin": 0.0,
+        "calinski_harabasz": 0.0,
+        "has_demographic_data": False,
+        "clustered": False,
+        "plausibility": "UNCHECKED",
+        "plausibility_note": "",
+        "boardings_per_resident": None,
+        "feature_importances": [],
+        "historical_trend": []
+    }]
+
 
 def run_kmeans_clustering(db: Session, target_route: str):
     global _ML_CACHE
@@ -44,32 +104,54 @@ def run_kmeans_clustering(db: Session, target_route: str):
             return []
 
         data = []
+        fleet_lookup = {}
         for r in fleet_counts:
             route_name = str(r.route).strip().upper()
             fleet = r.fleet_size 
             
             route_info = db.query(RouteData).filter(RouteData.route_name == route_name).first()
             
-            # PREVENT ZERO DIVISION CRASH
-            # graceful degradation: if population or road length is missing, use default values (5000 for population, 5.0 km for road length)
-            # pag default,ipapakita pa rin sya sa frontend na sya ay default with notif para hindi magbigay ng false info sa user na ang route ay ganto pa, reminder to update if there is available data for accuracy.
-            pop = route_info.population if (route_info and route_info.population) else 5000      
-            road = route_info.road_length_km if (route_info and route_info.road_length_km) else 5.0  
+            # EXCLUDE UNMEASURED ROUTES (no invented values)
+            # A route with no recorded measurement is not classified at all.
+            # Before, a missing row silently became population 5,000 and road 5.0 km,
+            # which invented a density and painted the route GREEN. The paper says a
+            # route whose count has not been encoded is excluded from the partition
+            # and reported as unclassified, so it is skipped here instead.
+            fleet_lookup[route_name] = fleet
+            if route_info is None:
+                continue
 
-            # Graceful degradation: Ensure population and road length are not zero to avoid division by zero errors
-            pop = max(int(pop), 1)
-            road = max(float(road), 0.1)
+            boardings = route_info.daily_boardings
+            road_km = route_info.road_length_km
+            if boardings is None or boardings <= 0:
+                continue
+            if road_km is None or road_km <= 0:
+                continue
 
-            # multiplied by 1000 to convert to per 1000 people per km e.g., 0.5 means 0.5 operators per 1000 people per km of road
-            density = (fleet / (pop * road)) * 1000
+            boardings = int(boardings)
+            road_km = float(road_km)
+
+            # Units per 1,000 boardings per kilometer, exactly as Chapter 3
+            # defines it: D = (n / (B x L)) x 1000, with n the active fleet,
+            # B the measured daily boardings and L the route length in km.
+            # Population is not part of the index.
+            density = (fleet * 1000) / (boardings * road_km)
             
             data.append({
                 "route": route_name,
                 "fleet_size": fleet,
-                "population": pop,
-                "road_length": road,
+                "boardings": boardings,
+                "road_length": road_km,
+                "population": route_info.population,
                 "density": density
             })
+
+        if not data:
+            # Every active route is missing a recorded measurement, so there is
+            # nothing to partition. The target route is unclassified, not GREEN.
+            result = _unclassified(fleet_lookup.get(target_route, 0))
+            _ML_CACHE[target_route] = result
+            return result
 
         # data prep, ialalgay into table y
         df = pd.DataFrame(data)
@@ -87,6 +169,8 @@ def run_kmeans_clustering(db: Session, target_route: str):
             df['cluster'] = 0
             df['severity'] = 0
         else:
+            # Usually a cache hit: the startup warm-up already imported it.
+            KMeans, StandardScaler, silhouette_score, davies_bouldin_score, calinski_harabasz_score = load_sklearn()
             # FIX: Cluster directly on density to ensure strict monotonic severity mapping
             # goal: get the raw density and convert it into a z-score. where z-score is one way to measure how far a number to the average of the whole group.
             # kmeans uses euclidean distance, so kailangan panay yung sukat. going back to formula, we used x1000, if we didn't scale it, the x1000 will inflate the geometry of data. and the computation will fail.
@@ -144,14 +228,26 @@ def run_kmeans_clustering(db: Session, target_route: str):
         clustered = bool(unique_densities >= 2 and len(df) >= 3)
         
         if target_data.empty:
-            severity, fleet_val, pop_val, road_val, density_val = 0, 0, 5000, 5.0, 0
-        else:
-            target_info = target_data.iloc[0]
-            severity = int(target_info['severity'])
-            fleet_val = int(target_info['fleet_size'])
-            pop_val = int(target_info['population'])
-            road_val = float(target_info['road_length'])
-            density_val = float(target_info['density'])
+            # The route has no recorded measurement, so it never entered the
+            # partition. Report that plainly instead of inventing a tier: the
+            # paper calls this unclassified, and a GREEN here would claim the
+            # route was measured and found unsaturated when nothing was measured.
+            result = _unclassified(fleet_lookup.get(target_route, 0))
+            _ML_CACHE[target_route] = result
+            return result
+
+        target_info = target_data.iloc[0]
+        severity = int(target_info['severity'])
+        fleet_val = int(target_info['fleet_size'])
+        boardings_val = int(target_info['boardings'])
+        road_val = float(target_info['road_length'])
+        density_val = float(target_info['density'])
+
+        # Population is not in the index. It is the independent check on the
+        # count, so an impossible ratio is flagged for re-counting instead of
+        # being trusted.
+        plausibility, per_resident, plausibility_note = _plausibility(
+            boardings_val, target_info.get('population'))
 
         # 25010: Usability — simple words lang sa user-facing labels, walang jargon.
         # Pumo-prefix pa rin ng GREEN/YELLOW/RED para sa color mapping ng dashboard.
@@ -163,14 +259,15 @@ def run_kmeans_clustering(db: Session, target_route: str):
         }
         
         max_fleet = df['fleet_size'].max() or 1
-        max_pop = df['population'].max() or 1
+        max_boardings = df['boardings'].max() or 1
         max_road = df['road_length'].max() or 1
+        max_density = df['density'].max() or 1
         
         importance_data = [
             {"factor": "Number of Active Operators", "weight": round((fleet_val / max_fleet) * 100, 1)},
-            {"factor": "People in the Barangay", "weight": round((pop_val / max_pop) * 100, 1)},
-            {"factor": "Road Length", "weight": round((road_val / max_road) * 100, 1)},
-            {"factor": "Fullness Score", "weight": round(min(density_val * 10, 100), 1)}
+            {"factor": "Measured Daily Boardings", "weight": round((boardings_val / max_boardings) * 100, 1)},
+            {"factor": "Route Length (km)", "weight": round((road_val / max_road) * 100, 1)},
+            {"factor": "Fullness Score", "weight": round((density_val / max_density) * 100, 1)}
         ]
 
         result = [{
@@ -186,6 +283,9 @@ def run_kmeans_clustering(db: Session, target_route: str):
             # 0.0 placeholders, NOT real measurements, so the UI must not
             # color-grade them.
             "clustered": clustered,
+            "plausibility": plausibility,
+            "plausibility_note": plausibility_note,
+            "boardings_per_resident": round(per_resident, 3) if per_resident is not None else None,
             "feature_importances": importance_data,
             "historical_trend": [] 
         }]

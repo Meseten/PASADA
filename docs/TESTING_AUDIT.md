@@ -17,6 +17,7 @@ the commands, timings, and counts below are from the runs of this date.
 | Command | Where | Result |
 |---|---|---|
 | `PASADA_DATA_DIR=/tmp/pasada_docsuite venv/bin/python -m pytest -q` | `pasada/backend` | **205 passed**, 5 warnings, **537.26 s**, exit 0 |
+| `PASADA_DATA_DIR=/tmp/full-suite-db venv/bin/python -m pytest -q` (December 5, 2026) | `pasada/backend` | **232 passed of 233**, 5 warnings, **597.72 s**, exit 1; the one miss is `test_concurrent_write_throughput`, a machine-speed timing budget |
 | `npx vitest run` | `pasada/frontend` | **30 passed** in 6 files, **55.34 s**, exit 0 |
 | `npx tsc --noEmit` | `pasada/frontend` | no output, exit 0 |
 | `npm run build` | `pasada/frontend` | exit 0 |
@@ -51,7 +52,7 @@ clicks when it appeared late. Both are test-harness corrections, not product cha
 
 ---
 
-## 2. Backend inventory: 205 tests in 24 files
+## 2. Backend inventory: 233 tests in 25 files
 
 | File | What it pins |
 |---|---|
@@ -68,7 +69,8 @@ clicks when it appeared late. Both are test-harness corrections, not product cha
 | `test_performance.py` | Stats latency, write throughput, 50,000-record scale ceilings |
 | `test_protocol_version.py` | Discovery payload version gate |
 | `test_sync_security.py` | HMAC refusals: unsigned, replayed, stale, wrong secret, tampered name |
-| `test_sync_connectivity_fixes.py` | Bind/reachability diagnostics, address refresh |
+| `test_sync_connectivity_fixes.py` | Bind/reachability diagnostics, address refresh, NIC enumeration when the host name does not resolve |
+| `test_local_only_auth.py` | Sign-in, first-run registration, login hint and recovery answer only loopback; LAN callers get 403 |
 | `test_sync_failure_paths.py` | Same-SBN fuse, partial failure recovery |
 | `test_sync_heartbeat.py` | Heartbeat freshness and peer health |
 | `test_two_database_sync.py` | Two real databases exchanging records |
@@ -94,7 +96,7 @@ records client.
 | Import of malformed data | Strong for column presence; per-row parsing errors reported | `test_upload_validation`, `test_business_logic` |
 | Sync between computers | Strong in unit/integration form; live two-machine drills exist | `test_sync_*`, `live_*_test.py` |
 | ML advice | Good: formula, boundaries, degradation | `test_ml_engine` + the 16-algorithm evaluation |
-| Desktop shell and installer | **Not covered by automated tests** | manual Tauri run; see §4 |
+| Desktop shell and installer | Linux: packaged smoke (4 tests) plus a headless AppImage boot. Windows: manual | `e2e/packaged-smoke.spec.ts`; see §4 |
 | Visual layout and accessibility | Manual only (tooltips, focus, contrast) | not automated |
 
 ---
@@ -104,6 +106,14 @@ records client.
 - **The Windows packaged build.** The suite runs against the Python sidecar and the
   Next.js build on Linux. Installer behaviour, Word-based PDF conversion, and WebView2
   rendering are checked manually before a release.
+- **The Linux packaged build** was covered on December 6, 2026. The PyInstaller
+  sidecar was rebuilt and copied whole into `frontend/src-tauri/backend/`,
+  `npm run build:linux` produced the AppImage, the four packaged smoke tests
+  passed against that sidecar, and the AppImage booted on Xvfb with a 1280x720
+  `PASADA` window, the login screen drawn, and `/health` answering
+  `{"status":"online"}`. The sidecar inside the AppImage hashes to the same
+  `pasada-backend` PyInstaller produced. Buttons inside the real Tauri window
+  and the updater install against a live GitHub release remain manual.
 - **The office database.** Every run uses a scratch `PASADA_DATA_DIR`. The 6,137-record
   figures come from the September validation run, not from a live query.
 - **WebKit and Windows browser runs.** The four chromium flows passed on November 21
@@ -118,12 +128,43 @@ records client.
 
 ---
 
+### Lint debt (cleared December 5, 2026)
+
+`npm run lint` runs ESLint 9 through the project's `eslint.config.mjs` (the
+old `next lint` script was removed in Next 16 and only answered "no such
+directory: .../frontend/lint"). On December 4 it reported **149 problems:
+99 errors and 50 warnings**, all present before that pass:
+
+- `@typescript-eslint/no-explicit-any` — the bulk, in the admin, dashboard,
+  TODA and settings pages plus their tests and `src/test/setup.ts`.
+- `react-hooks/set-state-in-effect` and `@next/next/no-location-assign-relative-destination` —
+  React 19 / Next 16 rules that flag patterns written for older versions.
+- `react/no-unescaped-entities` — escaping in JSX copy.
+
+They were recorded, not hidden. On December 5 the whole list was cleared
+page by page with `npx tsc --noEmit` clean and the window tests from §7d
+rerun around the page work; `npx eslint src` and `npx tsc --noEmit` now
+exit 0. Nothing was suppressed and no rule was disabled:
+
+- Mount-time browser reads (role, stored tokens, preferences, session flags)
+  moved to the `useSyncExternalStore` hooks in `src/lib/client-store.ts`, so
+  a page renders once instead of setting state in an effect body.
+- Filter changes that reset the page number use React's documented
+  "adjusting state when props change" pattern (compare while rendering)
+  instead of an effect.
+- Lists an effect loads are requested by module-level helpers, and the effect
+  only sets state from their callbacks.
+- `any` became the real shapes (`Prediction`, `SummaryData`, `FranchiseRecord`,
+  `RecordStatusInput`, typed fetch mocks, `unknown` in catch clauses).
+- JSX copy uses `&ldquo;`/`&rdquo;`/`&apos;`, and the one internal
+  navigation uses an absolute URL built from `window.location.origin`.
+
 ## 5. Reproducing
 
 ```bash
 cd pasada/backend
 source venv/bin/activate
-PASADA_DATA_DIR=/tmp/pasada_test pytest -q            # 205 tests, ~9 minutes
+PASADA_DATA_DIR=/tmp/pasada_test pytest -q            # 233 tests, ~12-13 minutes
 
 cd ../frontend
 export PATH="$HOME/.nvm/versions/node/v22.23.4/bin:$PATH"

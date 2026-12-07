@@ -7,7 +7,6 @@ import {
   Server, 
   Shield, 
   Download, 
-  CheckCircle, 
   Loader2, 
   AlertTriangle, 
   RefreshCw, 
@@ -27,7 +26,8 @@ import {
 } from "lucide-react";
 // OfficeAccounts lives in the Admin Console now — having it in Settings too
 // was a duplicate surface for the same data.
-import { API_URL, fetchWithAuth, resolveAutoChangeMotorDate } from "@/lib/api";
+import { API_URL, fetchWithAuth } from "@/lib/api";
+import { readAutoChangeMotorDate, readSavePreview, writeAutoChangeMotorDate, writeSavePreview } from "@/lib/record-prefs";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -48,7 +48,6 @@ const RECOVERY_QUESTION_OPTIONS = [
   "Who is your closest childhood friend?",
   "What is the name of the street you grew up on?",
 ];
-const CUSTOM_QUESTION = "__write_my_own__";
 
 interface RecoveryConfig {
   configured: boolean;
@@ -119,7 +118,7 @@ export default function Settings() {
   // CLUSTER KEY TOOLS: fingerprint of the key this computer holds, plus the
   // rotate/import flow (rotate shows the key text ONCE for hand-delivery;
   // import adopts the exact text delivered from the owning computer).
-  const [clusterFingerprint, setClusterFingerprint] = useState<string | null>(null);
+  const [, setClusterFingerprint] = useState<string | null>(null);
   const [rotatedKey, setRotatedKey] = useState<string | null>(null);
   const [keyDialogOpen, setKeyDialogOpen] = useState(false);
   const [keyImportDraft, setKeyImportDraft] = useState("");
@@ -183,21 +182,17 @@ export default function Settings() {
     if (!params.get("keyrecovery")) return;
     try { history.replaceState(null, "", window.location.pathname); } catch { /* private mode */ }
     if ((localStorage.getItem("pasada_role") || "Clerk") !== "Admin") return;
-    if (params.get("tab")) setActiveTab(params.get("tab") as string);
-    setRotatedKey(null);
-    setKeyDialogOpen(true);
+    const tab = params.get("tab");
+    // The dialog opens from a callback so the effect body itself never sets
+    // state synchronously during a render.
+    const id = setTimeout(() => {
+      if (tab) setActiveTab(tab);
+      setRotatedKey(null);
+      setKeyDialogOpen(true);
+    }, 0);
+    return () => clearTimeout(id);
   }, []);
 
-  useEffect(() => {
-    // role/isAdmin are declared further down; read the same source directly
-    // to keep this effect above their declaration line.
-    if (activeTab !== "network") return;
-    if ((localStorage.getItem("pasada_role") || "Clerk") !== "Admin") return;
-    fetchWithAuth(`${API_URL}/system/cluster-key`)
-      .then(res => (res.ok ? res.json() : null))
-      .then(data => { if (data?.fingerprint) setClusterFingerprint(data.fingerprint); })
-      .catch(() => {});
-  }, [activeTab]);
 
   const handleRotateKey = async () => {
     setKeyBusy("rotate");
@@ -259,7 +254,7 @@ export default function Settings() {
       } else {
         showToast(data?.detail || "Connection check failed to run.", "error");
       }
-    } catch (e: any) {
+    } catch {
       showToast("Connection check failed to run.", "error");
     } finally {
       setDiagRunning(false);
@@ -286,23 +281,22 @@ export default function Settings() {
     setTimeout(() => {
       setToasts(prev => prev.filter(t => t.id !== id));
     }, 4000);
-  }, []);
+  }, [setToasts]);
 
   useEffect(() => {
-    const years = [];
+    const years: number[] = [];
     for (let i = currentYear; i >= 2020; i--) years.push(i);
-    setAvailableYears(years);
-    
-    // Load Client-side UI preferences
-    const prefPreview = localStorage.getItem("pasada_show_save_preview");
-    if (prefPreview !== null) setShowSavePreview(prefPreview === "true");
+    // The preference reads run from a callback so the effect body never sets
+    // state synchronously during a render.
+    Promise.resolve().then(() => {
+      setAvailableYears(years);
+      setShowSavePreview(readSavePreview());
+      setAutoChangeMotorDate(readAutoChangeMotorDate());
 
-    const prefAutoMotor = localStorage.getItem("pasada_auto_change_motor_date");
-    setAutoChangeMotorDate(resolveAutoChangeMotorDate(prefAutoMotor));
-
-    if (localStorage.getItem("pasada_pin")) {
-      setHasPin(true);
-    }
+      if (localStorage.getItem("pasada_pin")) {
+        setHasPin(true);
+      }
+    });
 
     fetchWithAuth(`${API_URL}/recovery/status`)
       .then(res => res.json())
@@ -333,7 +327,7 @@ export default function Settings() {
       .then(res => res.json())
       .then(data => {
         if (data.route_breakdown) {
-          setAvailableRoutes(data.route_breakdown.map((r: any) => r.route));
+          setAvailableRoutes(data.route_breakdown.map((r: { route: string }) => r.route));
         }
       }).catch(e => console.error(e));
   }, [currentYear]);
@@ -357,7 +351,7 @@ export default function Settings() {
       .then(res => res.json())
       .then(data => setSyncDiag(data))
       .catch(e => console.error(e));
-  }, []);
+  }, [setComputerName, setNameDraft, setNetworkInfo, setSyncDiag]);
 
   useEffect(() => {
     if (activeTab !== "network") return;
@@ -412,7 +406,12 @@ export default function Settings() {
     }
   }, []);
 
-  useEffect(() => { loadBackupStatus(); }, [loadBackupStatus]);
+  useEffect(() => {
+    // Called from a callback so the effect body itself never sets state
+    // synchronously during a render.
+    const id = setTimeout(() => { void loadBackupStatus(); }, 0);
+    return () => clearTimeout(id);
+  }, [loadBackupStatus]);
 
   const handleVerifyBackup = async (password?: string) => {
     const fromDialog = password !== undefined;
@@ -605,13 +604,13 @@ export default function Settings() {
 
   const handleToggleSavePreview = (val: boolean) => {
     setShowSavePreview(val);
-    localStorage.setItem("pasada_show_save_preview", String(val));
+    writeSavePreview(val);
     showToast(`Save preview ${val ? "enabled" : "disabled"}.`, "success");
   };
 
   const handleToggleAutoMotorDate = (val: boolean) => {
     setAutoChangeMotorDate(val);
-    localStorage.setItem("pasada_auto_change_motor_date", String(val));
+    writeAutoChangeMotorDate(val);
     showToast(`Auto-date for Change Motor ${val ? "enabled" : "disabled"}.`, "success");
   };
 
@@ -630,7 +629,7 @@ export default function Settings() {
       setHasPin(true);
       setNewPin("");
       showToast("PIN saved successfully. App will lock upon relaunch.", "success");
-    } catch (err) {
+    } catch {
       showToast("Failed to secure PIN on this device.", "error");
     }
   };
@@ -661,7 +660,7 @@ export default function Settings() {
         return;
       }
       showToast("Signatory settings saved successfully.", "success");
-    } catch (e) {
+    } catch {
       showToast("Failed to save settings. Network Error.", "error");
     }
     setLoading(false);
@@ -687,7 +686,7 @@ export default function Settings() {
         document.body.removeChild(a);
         window.URL.revokeObjectURL(url);
       }, 1000);
-    } catch (err) {
+    } catch {
       showToast("No records found for the selected filter.", "error");
     } finally {
       setExportLoading(false);
@@ -715,7 +714,7 @@ export default function Settings() {
         const err = await res.json();
         showToast(err.detail || "Could not finish the record check.", "error");
       }
-    } catch (err) {
+    } catch {
       showToast("Network error while trying to clean database.", "error");
     } finally {
       setIsCleaningDb(false);
@@ -751,7 +750,7 @@ export default function Settings() {
       } else {
         showToast(data.detail || "Failed to save recovery questions.", "error");
       }
-    } catch (err) {
+    } catch {
       showToast("Network error. Could not save recovery questions.", "error");
     } finally {
       setRecoveryLoading(false);
@@ -772,14 +771,14 @@ export default function Settings() {
         setTimeout(() => {
           localStorage.clear();
           sessionStorage.clear();
-          window.location.href = "/";
+          window.location.href = new URL("/", window.location.origin).toString();
         }, 2000);
       } else {
         const err = await res.json();
         showToast(err.detail || "Failed to change username.", "error");
         setLoading(false);
       }
-    } catch (err) {
+    } catch {
       showToast("Network error. Could not change username.", "error");
       setLoading(false);
     }
@@ -804,7 +803,7 @@ export default function Settings() {
         showToast(err.detail || "Failed to change password.", "error");
       }
 
-    } catch (err) {
+    } catch {
       showToast("Network error. Could not change password.", "error");
     }
     setLoading(false);
@@ -835,7 +834,7 @@ export default function Settings() {
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`flex-1 min-w-[220px] flex items-center justify-center gap-2 px-6 py-4 font-bold text-sm transition-all border-b-2 ${
+              className={`flex-1 min-w-[150px] sm:min-w-[220px] flex items-center justify-center gap-2 px-4 sm:px-6 py-4 font-bold text-sm transition-all border-b-2 ${
                 activeTab === tab.id
                   ? "bg-card text-blue-600 border-blue-600 shadow-sm"
                   : "text-muted-foreground border-transparent hover:bg-muted/50 hover:text-foreground"
@@ -1679,7 +1678,7 @@ export default function Settings() {
                 The shared key is the private code two office computers use to trust each other for syncing. Computers normally agree on it <span className="font-bold">automatically</span> the moment PASADA is opened on a new machine — you never need to touch this dialog in daily use.
               </span>
               <span className="block">
-                Use this only when the connection check reports a key problem on a specific machine (for example after reinstalling Windows on it). Press "New key on this computer", carry the text to the other computer (flash drive or printout), open this same dialog there and paste it. It works right away here; other computers pause syncing until you paste the same text on them too.
+                Use this only when the connection check reports a key problem on a specific machine (for example after reinstalling Windows on it). Press &ldquo;New key on this computer&rdquo;, carry the text to the other computer (flash drive or printout), open this same dialog there and paste it. It works right away here; other computers pause syncing until you paste the same text on them too.
               </span>
             </DialogDescription>
           </DialogHeader>
@@ -1770,12 +1769,12 @@ export default function Settings() {
                     )}
                     {(syncDiag.peers?.length ?? 0) === 0 && (
                       <p className="text-[11px] font-medium bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-400 px-2.5 py-1.5 rounded-md">
-                        <span className="font-bold">No other computers are visible on the network.</span> PASADA announces itself every 10 seconds, so silence usually means the network itself: Windows Firewall, the network set to "Public", a cable, or computer clocks more than 5 minutes apart.
+                        <span className="font-bold">No other computers are visible on the network.</span> PASADA announces itself every 10 seconds, so silence usually means the network itself: Windows Firewall, the network set to &ldquo;Public&rdquo;, a cable, or computer clocks more than 5 minutes apart.
                       </p>
                     )}
                     {(syncDiag.peers?.length ?? 0) > 0 && syncDiag.crypto_ok && syncDiag.pairing_enabled && (
                       <p className="text-[11px] font-medium bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-400 px-2.5 py-1.5 rounded-md">
-                        {syncDiag.peers.length} computer(s) found and the engine is healthy. If a specific computer keeps failing, use "Test computers now" above for its exact reason.
+                        {syncDiag.peers.length} computer(s) found and the engine is healthy. If a specific computer keeps failing, use &ldquo;Test computers now&rdquo; above for its exact reason.
                       </p>
                     )}
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-[10px] font-medium text-muted-foreground">

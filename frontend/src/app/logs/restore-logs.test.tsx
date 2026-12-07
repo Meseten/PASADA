@@ -5,7 +5,7 @@ import { render, screen, waitFor, cleanup } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
 const { fetchWithAuthMock, confirmDialogMock } = vi.hoisted(() => ({
-  fetchWithAuthMock: vi.fn(),
+  fetchWithAuthMock: vi.fn<(url: string, init: { method?: string; body?: string }) => unknown>(),
   confirmDialogMock: vi.fn(),
 }))
 
@@ -21,7 +21,7 @@ vi.mock("@/components/ui/confirm-dialog", () => ({
 import LogsPage from "./page"
 
 type FetchInit = { method?: string; body?: string }
-type Handler = (url: string, init: FetchInit) => any
+type Handler = (url: string, init: FetchInit) => unknown
 type LogRow = Record<string, unknown>
 
 const ok = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body })
@@ -52,7 +52,7 @@ function routeFetch(routes: Record<string, Handler>) {
 }
 
 const POSTS = () =>
-  fetchWithAuthMock.mock.calls.filter(([, i]: any) => i?.method === "POST")
+  fetchWithAuthMock.mock.calls.filter(([, i]) => i?.method === "POST")
 
 beforeEach(() => {
   fetchWithAuthMock.mockReset()
@@ -90,7 +90,7 @@ describe("Activity Logs — RESTORE VIA DELETE ROWS (CHANGE 2)", () => {
       expect.objectContaining({ mode: "prompt", title: "Request restore — SBN-9 (JUAN)" }),
     )
     await waitFor(() => {
-      const post = POSTS().find(([u]: any) => String(u).includes("/api/restore-records/ticket"))
+      const post = POSTS().find(([u]) => String(u).includes("/api/restore-records/ticket"))
       expect(post).toBeTruthy()
       const [, init] = post as [string, FetchInit]
       expect(JSON.parse(init.body!)).toEqual({
@@ -127,7 +127,7 @@ describe("Activity Logs — RESTORE VIA DELETE ROWS (CHANGE 2)", () => {
     expect(screen.queryByRole("button", { name: "Request restore" })).not.toBeInTheDocument()
     // Nothing filed by us — the pending ticket came from the queue.
     expect(
-      POSTS().filter(([u]: any) => String(u).includes("/api/restore-records/ticket")),
+      POSTS().filter(([u]) => String(u).includes("/api/restore-records/ticket")),
     ).toHaveLength(0)
   })
 

@@ -13,6 +13,10 @@ const nextConfig = {
     // Marks this upgrade as a security-driven agent upgrade so telemetry
     // distinguishes patch/security bumps from feature upgrades.
     agentUpgrade: 'security',
+    // Faster compiles and smaller client bundles: these two packages ship
+    // hundreds of named exports (every icon, every chart), and Next rewrites
+    // each import to the exact module instead of pulling the barrel file.
+    optimizePackageImports: ['lucide-react', 'recharts'],
   },
 }
 

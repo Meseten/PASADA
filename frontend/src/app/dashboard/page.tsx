@@ -1,15 +1,17 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { Database, Users, AlertTriangle, ArchiveX, Activity, Calendar, Globe, MapPin, Settings2, Loader2, FileText, CheckCircle2, X, XCircle, Printer, Download } from "lucide-react";
+import { Database, Users, AlertTriangle, ArchiveX, Activity, Calendar, MapPin, Settings2, Loader2, FileText, CheckCircle2, X, XCircle, Printer, Download } from "lucide-react";
 import { LineChart, Line, BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
-import { Badge } from "@/components/ui/badge";
 import { API_URL, fetchWithAuth } from "@/lib/api";
+import { loadJson } from "@/lib/load";
+import { useMounted, useStoredString } from "@/lib/client-store";
 
 const COLORS = ['#10b981', '#f59e0b', '#ef4444'];
+
 
 interface GlobalStats {
     total_system_capacity: number;
@@ -31,29 +33,52 @@ interface Toast {
     type: 'success' | 'error';
 }
 
-// Recharts measures its container on mount; before hydration the wrapper can
-// momentarily have width -1, which floods the console with warnings. Charts
-// render only after mount, when real layout exists.
-function useMounted() {
-    const [mounted, setMounted] = useState(false);
-    useEffect(() => setMounted(true), []);
-    return mounted;
+interface FeatureImportance {
+    factor: string;
+    weight: number;
+}
+
+interface Prediction {
+    forecast_period: string;
+    expected_renewals: number | string;
+    model_confidence: string;
+    plausibility: string;
+    plausibility_note: string;
+    feature_importances: FeatureImportance[];
+    clustered?: boolean;
+    silhouette: number;
+    davies_bouldin: number | string;
+    calinski_harabasz: number;
+}
+
+interface SummaryRow {
+    route: string;
+    total: number | string;
+    renewed: number | string;
+}
+
+interface SummaryData {
+    year?: number | string;
+    as_of_date: string;
+    rows: SummaryRow[];
+    grand_total: number | string;
+    grand_renewed: number | string;
 }
 
 export default function Dashboard() {
     const chartsReady = useMounted();
     const [stats, setStats] = useState<GlobalStats | null>(null);
     const [activePrediction, setActivePrediction] = useState("");
-    const [predictionData, setPredictionData] = useState<any>(null);
-    const [routeInfo, setRouteInfo] = useState<{ population: number | null; road_length_km: number | null } | null>(null);
-    const [population, setPopulation] = useState("");
+    const [predictionData, setPredictionData] = useState<Prediction | null>(null);
+    const [routeInfo, setRouteInfo] = useState<{ daily_boardings: number | null; road_length_km: number | null } | null>(null);
+    const [boardings, setBoardings] = useState("");
     const [roadLength, setRoadLength] = useState("");
     const [isUpdatingRoute, setIsUpdatingRoute] = useState(false);
     const [toasts, setToasts] = useState<Toast[]>([]);
 
     // PREVIEW MODAL STATE
     const [isSummaryOpen, setIsSummaryOpen] = useState(false);
-    const [summaryData, setSummaryData] = useState<any>(null);
+    const [summaryData, setSummaryData] = useState<SummaryData | null>(null);
     const [isSummaryLoading, setIsSummaryLoading] = useState(false);
     const [isDownloadingSummary, setIsDownloadingSummary] = useState(false);
     const [isPrintingSummary, setIsPrintingSummary] = useState(false);
@@ -86,7 +111,7 @@ export default function Dashboard() {
     type SyncDiagResult = { peer: string; name?: string | null; ok: boolean; reason?: string | null; detail?: string };
     type SyncDiag = { results: SyncDiagResult[]; checked_at?: string };
     const [syncDiag, setSyncDiag] = useState<SyncDiag | null>(null);
-    const [isSyncAdmin, setIsSyncAdmin] = useState(false);
+    const isSyncAdmin = useStoredString(["pasada_role"], "Clerk")[0] === "Admin";
     const [syncBannerDismissed, setSyncBannerDismissed] = useState(false);
 
     const showToast = useCallback((message: string, type: 'success' | 'error' = 'success') => {
@@ -132,11 +157,8 @@ export default function Dashboard() {
     }, []);
 
     useEffect(() => {
-        const role = localStorage.getItem("pasada_role") || "Clerk";
-        setIsSyncAdmin(role === "Admin");
-        if (role !== "Admin") return;
+        if (!isSyncAdmin) return;
         let alive = true;
-        let interval: ReturnType<typeof setInterval> | undefined;
         const runCheck = async () => {
             try {
                 const res = await fetchWithAuth(`${API_URL}/system/sync-diagnostics`, { method: "POST" });
@@ -147,32 +169,25 @@ export default function Dashboard() {
         };
         // Initial run right after mount; then re-check every 5 minutes so the
         // banner self-heals (disappears) the moment the peer recovers.
-        runCheck();
-        interval = setInterval(runCheck, 5 * 60 * 1000);
-        return () => { alive = false; if (interval) clearInterval(interval); };
-    }, []);
+        void runCheck();
+        const timer = setInterval(() => { void runCheck(); }, 5 * 60 * 1000);
+        return () => { alive = false; clearInterval(timer); };
+    }, [isSyncAdmin]);
 
     const failingPeers = (syncDiag?.results ?? []).filter(r => r.peer !== "this computer" && !r.ok);
 
-    const fetchML = async () => {
-        if (!activePrediction) return;
-        try {
-            const res = await fetchWithAuth(`${API_URL}/predict/${activePrediction}`);
-            if (res.ok) {
-                const data = await res.json();
-                if (data && data.length > 0) {
-                    setPredictionData(data[0]);
-                } else {
-                    setPredictionData(null);
-                }
-            }
-        } catch (e) {
-            setPredictionData(null);
-        }
-    };
-
     useEffect(() => {
-        fetchML();
+        if (!activePrediction) return;
+        let cancelled = false;
+        // The estimate endpoint answers a one-item list. A refusal leaves the
+        // estimate already on screen alone; only an unreachable server clears it.
+        loadJson<Prediction[]>(`${API_URL}/predict/${activePrediction}`).then(result => {
+            if (cancelled) return;
+            if (result.kind === "refused") return;
+            if (result.kind === "unreachable") { setPredictionData(null); return; }
+            setPredictionData(result.data.length > 0 ? result.data[0] : null);
+        });
+        return () => { cancelled = true; };
     }, [activePrediction]);
 
     // ROUTE INFO PREFILL: the Population and Road inputs show the numbers
@@ -187,7 +202,7 @@ export default function Dashboard() {
             .then(res => (res.ok ? res.json() : null))
             .then(data => {
                 if (cancelled || !data) return;
-                setPopulation(data.population != null ? String(data.population) : "");
+                setBoardings(data.daily_boardings != null ? String(data.daily_boardings) : "");
                 setRoadLength(data.road_length_km != null ? String(data.road_length_km) : "");
                 setRouteInfo(data.exists ? data : null);
             })
@@ -197,7 +212,7 @@ export default function Dashboard() {
 
     const handleUpdateRouteData = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!population || !roadLength) return;
+        if (!boardings || !roadLength) return;
         
         setIsUpdatingRoute(true);
         try {
@@ -207,19 +222,20 @@ export default function Dashboard() {
                     'Content-Type': 'application/json'
                 },
                 body: JSON.stringify({
-                    population: parseInt(population),
+                    daily_boardings: parseInt(boardings),
                     road_length_km: parseFloat(roadLength)
                 })
             });
             if (res.ok) {
-                await fetchML();
+                const refreshed = await loadJson<Prediction[]>(`${API_URL}/predict/${activePrediction}`);
+                if (refreshed.kind === "ok") setPredictionData(refreshed.data.length > 0 ? refreshed.data[0] : null);
                 // Re-pull the saved values so the inputs show exactly what
                 // the database now holds (normalized, e.g. 5.50 -> 5.5).
                 try {
                     const again = await fetchWithAuth(`${API_URL}/route_data/${activePrediction}`);
                     if (again.ok) {
                         const data = await again.json();
-                        setPopulation(data.population != null ? String(data.population) : "");
+                        setBoardings(data.daily_boardings != null ? String(data.daily_boardings) : "");
                         setRoadLength(data.road_length_km != null ? String(data.road_length_km) : "");
                         setRouteInfo(data.exists ? data : null);
                     }
@@ -242,7 +258,7 @@ export default function Dashboard() {
             } else {
                 showToast("Failed to load summary data.", "error");
             }
-        } catch (e) {
+        } catch {
             showToast("Network error while loading summary.", "error");
         } finally {
             setIsSummaryLoading(false);
@@ -278,7 +294,7 @@ export default function Dashboard() {
                 } else {
                     showToast("Failed to download Word document.", "error");
                 }
-            } catch (error) {
+            } catch {
                 showToast("Network error during download.", "error");
             } finally {
                 setIsDownloadingSummary(false);
@@ -367,7 +383,7 @@ export default function Dashboard() {
                 setIsPrintingSummary(false);
                 showToast("Print generation failed.", "error");
             }
-        } catch (error) {
+        } catch {
             setIsPrintingSummary(false);
             showToast("Network error during print generation.", "error");
         }
@@ -530,7 +546,7 @@ export default function Dashboard() {
                                             </TableRow>
                                         </TableHeader>
                                         <TableBody>
-                                            {summaryData.rows.map((row: any, i: number) => (
+                                            {summaryData.rows.map((row: SummaryRow, i: number) => (
                                                 <TableRow key={row.route}>
                                                     <TableCell className="font-medium text-muted-foreground">{i + 1}</TableCell>
                                                     <TableCell className="font-bold">{row.route}</TableCell>
@@ -591,7 +607,7 @@ export default function Dashboard() {
                             <Download className="h-5 w-5 text-orange-500" /> Re-download File?
                         </DialogTitle>
                         <DialogDescription className="text-sm mt-2 font-medium">
-                            You have already downloaded <span className="font-bold text-foreground">"{pendingDownload?.name}"</span> during this session. Do you want to download it again?
+                            You have already downloaded <span className="font-bold text-foreground">&ldquo;{pendingDownload?.name}&rdquo;</span> during this session. Do you want to download it again?
                         </DialogDescription>
                     </DialogHeader>
                     <DialogFooter className="mt-4 flex gap-2">
@@ -697,7 +713,7 @@ export default function Dashboard() {
                                     <XAxis dataKey="name" hide />
                                     <Tooltip
                                         labelFormatter={(label) => `${label}`}
-                                        formatter={(value: any) => [value, ""]}
+                                        formatter={(value) => [value, ""]}
                                         separator=""
                                         contentStyle={{ fontSize: '10px', borderRadius: '4px', padding: '2px 6px', fontWeight: 'bold', backgroundColor: '#1e293b', color: '#f8fafc', border: 'none' }}
                                         itemStyle={{ color: '#60a5fa' }}
@@ -724,7 +740,7 @@ export default function Dashboard() {
                                     <XAxis dataKey="name" hide />
                                     <Tooltip
                                         labelFormatter={(label) => `Week of ${label}`}
-                                        formatter={(value: any) => [value, ""]}
+                                        formatter={(value) => [value, ""]}
                                         separator=""
                                         contentStyle={{ fontSize: '10px', borderRadius: '4px', padding: '2px 6px', fontWeight: 'bold', backgroundColor: '#1e293b', color: '#f8fafc', border: 'none' }}
                                         itemStyle={{ color: '#60a5fa' }}
@@ -751,7 +767,7 @@ export default function Dashboard() {
                                     <XAxis dataKey="name" hide />
                                     <Tooltip
                                         labelFormatter={(label) => `${label}`}
-                                        formatter={(value: any) => [value, ""]}
+                                        formatter={(value) => [value, ""]}
                                         separator=""
                                         contentStyle={{ fontSize: '10px', borderRadius: '4px', padding: '2px 6px', fontWeight: 'bold', backgroundColor: '#1e293b', color: '#f8fafc', border: 'none' }}
                                         itemStyle={{ color: '#60a5fa' }}
@@ -783,7 +799,7 @@ export default function Dashboard() {
                                     ))}
                                 </Pie>
                                 <Tooltip
-                                    formatter={(value: any) => [value, ""]}
+                                    formatter={(value) => [value, ""]}
                                     separator=""
                                     contentStyle={{ fontSize: '11px', borderRadius: '6px', padding: '4px 8px', fontWeight: 'bold', border: 'none', backgroundColor: '#1e293b', color: '#f8fafc' }}
                                     itemStyle={{ color: '#60a5fa' }}
@@ -800,34 +816,43 @@ export default function Dashboard() {
                 </div>
                 
                 <div className="lg:col-span-2 bg-card border border-border p-4 rounded-xl shadow-sm flex flex-col text-slate-800 dark:text-slate-200" data-tour="route-chart">
-                    <div className="flex justify-between items-start mb-1">
-                        <div className="flex flex-col">
+                    <div className="mb-1 flex flex-wrap items-start justify-between gap-2">
+                        <div className="flex min-w-0 flex-col">
                             <h3 className="text-sm font-bold text-foreground">Route Distribution</h3>
                             <p className="text-[10px] text-muted-foreground mt-0.5">Active vs. Unrenewed operators per TODA line.</p>
                         </div>
-                        
-                        <Button 
-                            variant="outline" 
-                            size="sm" 
-                            onClick={handleOpenSummaryPreview}
-                            className="h-8 text-[10px] font-bold shadow-sm"
-                        >
-                            <FileText className="mr-1.5 h-3 w-3" />
-                            TODA Renewal Summary
-                        </Button>
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={handleDownloadAllMasterlist}
-                            disabled={isDownloadingMasterlist}
-                            title="Download one Excel workbook with a masterlist sheet for every TODA line."
-                            className="h-8 text-[10px] font-bold shadow-sm ml-2"
-                        >
-                            {isDownloadingMasterlist
-                                ? <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
-                                : <Download className="mr-1.5 h-3 w-3" />}
-                            Masterlist
-                        </Button>
+                        {/* EXPORT ACTIONS: both downloads sit in one right-aligned
+                            group. Before, they were direct children of a
+                            justify-between row, so the free space opened a gap
+                            between title and buttons and put Masterlist in the
+                            middle of the card; it also carried its own left
+                            margin. One group keeps the title left and the two
+                            actions flush right, with equal height and icons. */}
+                        <div className="flex shrink-0 items-center gap-2">
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={handleOpenSummaryPreview}
+                                title="Preview the renewal totals for every TODA line before printing them."
+                                className="h-8 shrink-0 gap-1.5 px-2.5 text-[10px] font-bold shadow-sm"
+                            >
+                                <FileText className="h-3.5 w-3.5 shrink-0" />
+                                TODA Renewal Summary
+                            </Button>
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={handleDownloadAllMasterlist}
+                                disabled={isDownloadingMasterlist}
+                                title="Download one Excel workbook with a masterlist sheet for every TODA line."
+                                className="h-8 shrink-0 gap-1.5 px-2.5 text-[10px] font-bold shadow-sm"
+                            >
+                                {isDownloadingMasterlist
+                                    ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                                    : <Download className="h-3.5 w-3.5 shrink-0" />}
+                                Masterlist
+                            </Button>
+                        </div>
                     </div>
                     <div className="flex-1 min-h-[280px] w-full mt-2">
                         {chartsReady && (
@@ -887,7 +912,7 @@ export default function Dashboard() {
                             key={toda}
                             onClick={() => setActivePrediction(toda)}
                             data-tip={routeInfo && activePrediction === toda
-                                ? `${toda} — saved values: population ${routeInfo.population?.toLocaleString() ?? "not set"}, roads ${routeInfo.road_length_km != null ? `${routeInfo.road_length_km} km` : "not set"}`
+                                ? `${toda} — ${routeInfo.daily_boardings?.toLocaleString() ?? "no count"} boardings/day, ${routeInfo.road_length_km ?? "no"} km`
                                 : `${toda} — click to run the estimate`}
                             className={`px-3 py-1 rounded-md text-[10px] font-bold transition-all border shadow-sm ${
                                 activePrediction === toda
@@ -899,7 +924,22 @@ export default function Dashboard() {
                         </button>
                     ))}
                 </div>
-                
+
+                {/* COUNT CHECK: a full-width row of its own. Inside the
+                    two-column analysis area it made that column taller than the
+                    fixed 160px card beside it, so the row came out lopsided
+                    whenever a count was flagged. Full width keeps the three
+                    cards level. */}
+                {predictionData && (predictionData.plausibility === "HIGH" || predictionData.plausibility === "LOW") && (
+                    <div
+                        role="alert"
+                        className="mb-4 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-bold leading-snug text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-300"
+                    >
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>Check this count: {predictionData.plausibility_note}</span>
+                    </div>
+                )}
+
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                     <div className={`col-span-1 border rounded-xl p-4 flex flex-col items-center justify-center text-center shadow-inner h-[160px] transition-colors duration-500 ${clusterColor}`}>
                         <p className="text-[10px] font-black uppercase tracking-widest mb-1 opacity-80">
@@ -916,29 +956,29 @@ export default function Dashboard() {
                         <p className="text-[10px] font-bold opacity-80 mb-2">
                             Current Active Operators
                         </p>
-                        {routeInfo && (routeInfo.population != null || routeInfo.road_length_km != null) && (
+                        {routeInfo && (routeInfo.daily_boardings != null || routeInfo.road_length_km != null) && (
                             <p className="text-[10px] font-semibold opacity-80">
-                                {routeInfo.population != null && `Population ${routeInfo.population.toLocaleString()}`}
-                                {routeInfo.population != null && routeInfo.road_length_km != null && " · "}
-                                {routeInfo.road_length_km != null && `Roads ${routeInfo.road_length_km} km`}
+                                {routeInfo.daily_boardings != null && `Boardings ${routeInfo.daily_boardings.toLocaleString()}/day`}
+                                {routeInfo.daily_boardings != null && routeInfo.road_length_km != null && " · "}
+                                {routeInfo.road_length_km != null && `${routeInfo.road_length_km} km`}
                             </p>
                         )}
                         <div
                             className="bg-background/80 backdrop-blur-sm border border-border/50 px-3 py-1 rounded-md text-[10px] font-bold shadow-sm cursor-help"
-                            data-tip={predictionData ? `Fullness score: active operators compared against the route's expected capacity. Above 1.0 means the route is carrying more tricycles than its roads and population comfortably support.` : "Run an estimate by choosing a route above."}
+                            data-tip={predictionData ? `Fullness score: active units per thousand boardings per kilometer, from the measured commuter count and the route length.` : "Run an estimate by choosing a route above."}
                         >
                             {predictionData ? predictionData.model_confidence : "Fullness Score: 0.00"}
                         </div>
                     </div>
                     
-                    <div className="col-span-2 space-y-4">
+                    <div className="col-span-2">
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 h-[160px]">
                             <div>
                                 <h4 className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mb-2 flex items-center gap-1.5">
                                     <Activity size={12} /> What Affects This
                                 </h4>
                                 <div className="space-y-2 relative group">
-                                    {predictionData ? predictionData.feature_importances.map((feat: any) => (
+                                    {predictionData ? predictionData.feature_importances.map((feat: FeatureImportance) => (
                                         <div key={feat.factor} className="flex items-center gap-3 relative">
                                             <span className="w-1/2 text-[9px] font-bold text-right text-muted-foreground truncate">
                                                 {feat.factor}
@@ -952,7 +992,7 @@ export default function Dashboard() {
                                         </div>
                                     )) : (
                                         <div className="text-xs font-medium text-muted-foreground italic text-center py-4 bg-muted/30 rounded-lg border border-border">
-                                            Not enough info yet. Fill in the population and road length on the right.
+                                            Not enough info yet. Enter the measured daily boardings and the road length on the right.
                                         </div>
                                     )}
                                 </div>
@@ -960,19 +1000,19 @@ export default function Dashboard() {
                             
                             <div className="bg-muted/20 border border-border/50 rounded-lg p-3 flex flex-col justify-between">
                                 <h4 className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mb-2 flex items-center gap-1.5">
-                                    <Settings2 size={12} /> Route Info (population & road length)
+                                    <Settings2 size={12} /> Route Info (boardings and road length)
                                 </h4>
                                 <form onSubmit={handleUpdateRouteData} className="space-y-2.5">
                                     <div className="flex items-center gap-2">
                                         <label className="text-[9px] font-bold w-20 shrink-0 text-foreground">
-                                            Population:
+                                            Boardings/day:
                                         </label>
                                         <input
                                             type="number"
+                                            value={boardings}
+                                            onChange={(e) => setBoardings(e.target.value)}
                                             required
-                                            value={population}
-                                            onChange={(e) => setPopulation(e.target.value)}
-                                            placeholder="e.g. 5000"
+                                            placeholder="e.g. 1800"
                                             className="flex-1 h-7 text-xs px-2 rounded-md border border-input bg-background font-mono shadow-sm"
                                         />
                                     </div>
@@ -982,11 +1022,11 @@ export default function Dashboard() {
                                         </label>
                                         <input
                                             type="number"
-                                            step="0.1"
+                                            step="0.01"
                                             required
                                             value={roadLength}
                                             onChange={(e) => setRoadLength(e.target.value)}
-                                            placeholder="e.g. 5.5"
+                                            placeholder="e.g. 4.2"
                                             className="flex-1 h-7 text-xs px-2 rounded-md border border-input bg-background font-mono shadow-sm"
                                         />
                                     </div>
@@ -1046,9 +1086,12 @@ export default function Dashboard() {
             </div>
             
             {/* CUSTOM TOAST CONTAINER */}
-            <div className="fixed bottom-6 right-6 z-[9999] flex flex-col gap-2 pointer-events-none">
+            {/* Toasts stay inside the window: a fixed right-6 bubble with a
+                long filename used to run past the left edge of a small
+                window. */}
+            <div className="pointer-events-none fixed inset-x-3 bottom-3 z-[9999] flex flex-col gap-2 sm:inset-x-auto sm:bottom-6 sm:right-6 sm:max-w-md">
                 {toasts.map(toast => (
-                    <div key={toast.id} className={`pointer-events-auto flex items-center gap-2 px-4 py-3 rounded-lg shadow-lg border text-sm font-bold animate-in slide-in-from-right-8 fade-in duration-300 ${toast.type === 'success' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-red-50 text-red-800 border-red-200'}`}>
+                    <div key={toast.id} className={`pointer-events-auto flex w-full items-center gap-2 px-4 py-3 rounded-lg shadow-lg border text-sm font-bold animate-in slide-in-from-right-8 fade-in duration-300 ${toast.type === 'success' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-red-50 text-red-800 border-red-200'}`}>
                         {toast.type === 'success' ? <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0" /> : <XCircle className="h-5 w-5 text-red-500 shrink-0" />}
                         <span className="flex-1">{toast.message}</span>
                         <button onClick={() => setToasts(prev => prev.filter(t => t.id !== toast.id))} className="ml-4 opacity-50 hover:opacity-100 transition-opacity shrink-0"><X className="h-4 w-4" /></button>

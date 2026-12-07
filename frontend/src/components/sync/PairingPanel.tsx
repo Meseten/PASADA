@@ -8,12 +8,12 @@
 // types the same PIN there. The cluster key crosses the LAN only inside an
 // envelope the JOINER itself rolled (AES-GCM under SHA256(pin+salt)), so a
 // sniffer sees ciphertext only. Admin-only: same model as key rotate/import.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Loader2, KeyRound } from "lucide-react";
 import { API_URL, fetchWithAuth } from "@/lib/api";
+import { loadJson } from "@/lib/load";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 
 interface PairingStatus {
   armed: boolean;
@@ -40,33 +40,33 @@ export default function PairingPanel({ isAdmin, onAfterChange }: PairingPanelPro
   const [lastRequest, setLastRequest] = useState("pin-pairing-get-status");
   const alive = useRef(true);
 
-  const loadStatus = useCallback(async () => {
-    try {
-      const res = await fetchWithAuth(`${API_URL}/system/pairing-pin/status`);
-      if (res.ok) setStatus(await res.json());
-    } catch { /* status is best-effort */ }
-  }, []);
-
   useEffect(() => {
     alive.current = true;
-    if (isAdmin) loadStatus();
-    return () => { alive.current = false; };
-  }, [isAdmin, loadStatus, lastRequest]);
+    if (!isAdmin) return () => { alive.current = false; };
+    let cancelled = false;
+    // Status is best-effort: a refusal or an outage keeps the last known state.
+    loadJson<PairingStatus>(`${API_URL}/system/pairing-pin/status`).then(result => {
+      if (cancelled || result.kind !== "ok") return;
+      setStatus(result.data);
+      setRemaining(result.data.armed ? result.data.expires_in_seconds : 0);
+    });
+    return () => { cancelled = true; alive.current = false; };
+  }, [isAdmin, lastRequest]);
 
   // Countdown for an armed PIN, driven off expires_in_seconds.
   useEffect(() => {
-    if (!status?.armed) { setRemaining(0); return; }
+    if (!status?.armed) return;
     const deadline = Date.now() + status.expires_in_seconds * 1000;
-    const tick = () => {
+    // The first value comes from the status fetch; the interval only ticks
+    // it down, so the effect never sets state synchronously.
+    const t = window.setInterval(() => {
       const left = Math.max(0, Math.round((deadline - Date.now()) / 1000));
       setRemaining(left);
       if (left === 0) {
         setShownPin(null);
         setStatus((prev) => (prev ? { ...prev, armed: false } : prev));
       }
-    };
-    tick();
-    const t = window.setInterval(tick, 1000);
+    }, 1000);
     return () => window.clearInterval(t);
   }, [status?.armed, status?.expires_in_seconds]);
 

@@ -24,6 +24,7 @@ import zipfile
 import threading
 import multiprocessing
 import io
+import ipaddress
 import shutil
 import sqlite3
 import tempfile
@@ -33,10 +34,11 @@ import platform
 import time
 import hmac
 import hashlib
+import signal
 from typing import List, Optional
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Depends, HTTPException, status, UploadFile, File, Form, Header, Request
+from fastapi import FastAPI, Depends, HTTPException, status, UploadFile, File, Form, Request
 from fastapi.security import OAuth2PasswordBearer
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, JSONResponse
@@ -46,11 +48,12 @@ import starlette.formparsers
 import uvicorn
 
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy import func, extract, create_engine, inspect, or_, text
+from sqlalchemy import func, create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 
 from jose import JWTError, jwt
 from passlib.context import CryptContext
+# Side-effect import: registers the bcrypt handler that CryptContext uses.
 import passlib.handlers.bcrypt
 import pandas as pd
 import openpyxl
@@ -60,7 +63,6 @@ from openpyxl.utils import get_column_letter
 # --- CORE SETTINGS & LOGGING ---
 from database import BASE_DIR, SessionLocal, User, FranchiseRecord, AuditLog, SystemSettings, RouteData, ApprovalTicket, get_pht_now
 from ml_engine import run_kmeans_clustering, invalidate_ml_cache
-from route_seed_data import ALIASES as _ROUTE_ALIASES
 import route_seed_data
 from doc_generator import generate_certificate, generate_toda_summary
 from extractor import extract_docx_data
@@ -242,6 +244,17 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             force_log(f"LAN Sync initialization deferred: {e}")
     threading.Thread(target=safe_sync, daemon=True).start()
+
+    # ML ENGINE PRELOAD: importing sklearn costs ~3 s (python -X importtime),
+    # paid on the first clerk estimate instead of on boot. Doing it in a daemon
+    # thread here keeps that cost out of boot and out of the estimate request.
+    def safe_ml_warmup():
+        try:
+            from ml_engine import load_sklearn
+            load_sklearn()
+        except Exception as e:
+            force_log(f"ML engine preload deferred: {e}")
+    threading.Thread(target=safe_ml_warmup, daemon=True).start()
     yield
 
 app = FastAPI(title="PASADA Registry API", lifespan=lifespan)
@@ -298,13 +311,54 @@ async def allow_private_network_access(request: _StarletteRequest, call_next):
 
 # --- JWT AUTHENTICATION CONFIGURATION ---
 SECRET_KEY_PATH = os.path.join(BASE_DIR, "jwt_secret.key")
-if os.path.exists(SECRET_KEY_PATH):
-    with open(SECRET_KEY_PATH, "r") as f:
-        JWT_SECRET_KEY = f.read().strip()
-else:
-    JWT_SECRET_KEY = str(uuid.uuid4())
-    with open(SECRET_KEY_PATH, "w") as f:
-        f.write(JWT_SECRET_KEY)
+
+
+def load_or_create_jwt_key():
+    """Return the signing key, keeping the key file private to this account.
+
+    SECURITY: the key signs every login token, so whoever reads it can mint
+    an Admin session.
+
+    - It is written with owner-only permissions (0600). Before, the file was
+      created with the process umask, which is 0644 on a default Linux
+      install, so any other local account could copy it and forge tokens.
+    - An empty or truncated file is replaced instead of used. The old code
+      only checked that the file existed, so a zero-byte file (an interrupted
+      write, a restored backup, a user opening it once) became an empty
+      signing key that every attacker shares.
+    - A file that cannot be written falls back to an in-memory key for this
+      run instead of stopping the engine from starting.
+    """
+    try:
+        with open(SECRET_KEY_PATH, "r") as f:
+            key = f.read().strip()
+    except FileNotFoundError:
+        key = ""
+    except OSError as e:
+        force_log(f"JWT key file could not be read, generating a new key: {e}")
+        key = ""
+
+    if len(key) >= 32:
+        try:
+            if os.name == "posix":
+                os.chmod(SECRET_KEY_PATH, 0o600)
+        except OSError:
+            pass
+        return key
+
+    key = uuid.uuid4().hex + uuid.uuid4().hex
+    try:
+        # 0o600 applies even when the umask is wider open, and O_TRUNC
+        # replaces an empty or damaged file rather than leaving it in place.
+        fd = os.open(SECRET_KEY_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(key)
+    except OSError as e:
+        force_log(f"JWT key file could not be saved, using a temporary key: {e}")
+    return key
+
+
+JWT_SECRET_KEY = load_or_create_jwt_key()
 
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_DAYS = 30 
@@ -391,8 +445,15 @@ class AdminPasswordReset(BaseModel):
     password_confirm: Optional[str] = None
 
 class RouteDataUpdate(BaseModel):
-    population: int
-    road_length_km: float
+    # The only input the density index uses: measured commuter boardings per
+    # day. Optional so a route can be saved before its count is encoded; a
+    # route without a count is reported unclassified, never GREEN.
+    daily_boardings: Optional[int] = None
+    # Retained for older clients. The panel replaced these with the boarding
+    # count, so the dashboard no longer asks for them and they never enter
+    # the score. They stay accepted so nothing that already sends them breaks.
+    population: Optional[int] = None
+    road_length_km: Optional[float] = None
 
 class BulkDeleteRequest(BaseModel):
     sbn_list: List[str]
@@ -428,6 +489,28 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
         # refused and every signed-in session is dropped on its next request.
         raise HTTPException(status_code=401, detail="This account has been deactivated by the Admin.")
     return user
+
+# LOCAL-ONLY AUTH: sign-in, first-run registration, the login hint and the
+# two recovery calls are answered ONLY to the app window on this computer.
+# The webview always talks to 127.0.0.1:43888, while the sync engine is the
+# only part that must answer other computers (and it proves itself with the
+# cluster secret on /api/sync/pull). Before, any machine on the office Wi-Fi
+# could reach these endpoints: guess passwords against /token (the lockout
+# slows that down, it does not make it impossible), claim the first-run
+# account on a fresh install before the office sat down at it, or probe
+# which accounts exist. The test client reports a fake host name, which
+# only a test transport can produce, so the suite is unaffected.
+def require_local_client(request: Request):
+    """Refuses an auth call that did not come from this computer."""
+    host = request.client.host if request.client else ""
+    try:
+        local = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        local = host in ("localhost", "testclient", "testserver")
+    if not local:
+        raise HTTPException(
+            status_code=403,
+            detail="This action is only available in the app on this computer.")
 
 # --- CENTRALIZED BUSINESS LOGIC HELPERS ---
 
@@ -1664,7 +1747,8 @@ def refresh_database(current_user: User = Depends(get_current_user), db: Session
     }
 
 @app.post("/signup")
-def signup(payload: SignupRequest, db: Session = Depends(get_db)):
+def signup(payload: SignupRequest, request: Request, db: Session = Depends(get_db)):
+    require_local_client(request)
     # 25010 Characteristic: Security — bootstrapping-only registration.
     # The API listens on the whole LAN (0.0.0.0, required by the sync engine), so an
     # always-open signup would let any nearby device mint accounts. First-run only:
@@ -1705,7 +1789,8 @@ def signup(payload: SignupRequest, db: Session = Depends(get_db)):
     return {"message": "Account created"}
 
 @app.get("/signup/open")
-def signup_open(db: Session = Depends(get_db)):
+def signup_open(request: Request, db: Session = Depends(get_db)):
+    require_local_client(request)
     # Lets the login page hide the Register link once an account exists, so
     # nobody clicks a button that can only ever answer 403. Reveals nothing
     # sensitive: just whether first-run registration is still possible.
@@ -1825,7 +1910,8 @@ def _register_failed_login(username: str, db: Session = None):
         _persist_lock(username, failed, time.time() + (locked_until - time.monotonic() if locked_until else 0), db)
 
 @app.post("/token")
-def login(payload: LoginRequest, db: Session = Depends(get_db)):
+def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    require_local_client(request)
     username_upper = payload.username.upper()
     
     # 1. Account lockout check — bago kahit anong password attempt.
@@ -1919,7 +2005,8 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     }
 
 @app.get("/login/hint")
-def login_hint(username: str, db: Session = Depends(get_db)):
+def login_hint(username: str, request: Request, db: Session = Depends(get_db)):
+    require_local_client(request)
     # LOGIN-SUCCESS PROBE: answers whether a correct password on THIS machine
     # would verify. Used by the frontend right before showing "incorrect
     # credentials" so the screen can say WHY signing in failed — a synced
@@ -2011,7 +2098,8 @@ def _normalize_answer(answer: str) -> str:
     return " ".join(answer.strip().lower().split())
 
 @app.get("/recovery/questions")
-def get_recovery_questions(username: str, db: Session = Depends(get_db)):
+def get_recovery_questions(username: str, request: Request, db: Session = Depends(get_db)):
+    require_local_client(request)
     # Step 1 of recovery: hand back ONLY the question texts, never answers.
     # A wrong username gets the same empty list as one without recovery set:
     # do not reveal which accounts exist.
@@ -2024,7 +2112,8 @@ def get_recovery_questions(username: str, db: Session = Depends(get_db)):
     return {"q1": user.security_q1, "q2": user.security_q2, "q3": user.security_q3}
 
 @app.post("/recovery/reset")
-def recovery_reset(payload: RecoveryAnswers, db: Session = Depends(get_db)):
+def recovery_reset(payload: RecoveryAnswers, request: Request, db: Session = Depends(get_db)):
+    require_local_client(request)
     # Step 2: verify all three answers (case-insensitive, whitespace-tolerant)
     # and set the new password. Verification uses constant-time bcrypt verify
     # per answer; a wrong username counts the same as a wrong answer.
@@ -2380,8 +2469,13 @@ def get_route_data(route_name: str, current_user: User = Depends(get_current_use
     route_name = alias_route(route_name)
     route_info = db.query(RouteData).filter(RouteData.route_name == route_name).first()
     if not route_info:
-        return {"exists": False, "population": None, "road_length_km": None}
-    return {"exists": True, "population": route_info.population, "road_length_km": route_info.road_length_km}
+        return {"exists": False, "daily_boardings": None, "population": None, "road_length_km": None}
+    return {
+        "exists": True,
+        "daily_boardings": route_info.daily_boardings,
+        "population": route_info.population,
+        "road_length_km": route_info.road_length_km,
+    }
 
 @app.post("/route_data/{route_name}")
 def update_route_data(route_name: str, payload: RouteDataUpdate, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -2389,11 +2483,23 @@ def update_route_data(route_name: str, payload: RouteDataUpdate, current_user: U
     route_name = alias_route(route_name)
     route_info = db.query(RouteData).filter(RouteData.route_name == route_name).first()
     if not route_info:
-        route_info = RouteData(route_name=route_name, population=payload.population, road_length_km=payload.road_length_km)
+        route_info = RouteData(
+            route_name=route_name,
+            daily_boardings=payload.daily_boardings,
+        )
+        if payload.population is not None:
+            route_info.population = payload.population
+        if payload.road_length_km is not None:
+            route_info.road_length_km = payload.road_length_km
         db.add(route_info)
     else:
-        route_info.population = payload.population
-        route_info.road_length_km = payload.road_length_km
+        route_info.daily_boardings = payload.daily_boardings
+        # Only overwrite the reference figures when the client actually sends
+        # them, so saving a boarding count never wipes the census values.
+        if payload.population is not None:
+            route_info.population = payload.population
+        if payload.road_length_km is not None:
+            route_info.road_length_km = payload.road_length_km
     db.commit()
     invalidate_ml_cache(route_name) 
     clear_api_caches()
@@ -2720,7 +2826,8 @@ PULL_MAX_AGE_SECONDS = 300
 _seen_pull_nonces = {}
 _seen_pull_lock = threading.Lock()
 
-def _verify_pull_signature(ts: str, nonce: str, signature: str) -> bool:
+def _verify_pull_signature(ts: str, nonce: str, signature: str,
+                           addressed_host: str = None) -> bool:
     if not ts or not nonce or not signature:
         return False
     try:
@@ -2740,6 +2847,15 @@ def _verify_pull_signature(ts: str, nonce: str, signature: str) -> bool:
     # unchanged (still the cluster secret over the addressed bytes).
     candidate_ips = [get_local_ip(), "127.0.0.1", "localhost", "::1"]
     candidate_ips += [ip for ip in sync_engine._local_ipv4_addresses() if ip not in candidate_ips]
+    # ADDRESSED HOST: the caller signs the address it opened, which is the
+    # Host header this request arrived on. get_local_ip() names ONE interface,
+    # so a machine whose guess is a VPN or Docker address would otherwise
+    # refuse every pull its peers correctly addressed to the real NIC — the
+    # field's "not syncing" while discovery kept working. The Host header is
+    # caller-supplied, but it is only WHERE to check the HMAC: the cluster
+    # secret still decides who is trusted.
+    if addressed_host and addressed_host not in candidate_ips:
+        candidate_ips.insert(0, addressed_host)
     for peer in candidate_ips:
         body = f"PULL:{peer}:{ts}:{nonce}".encode('utf-8')
         # LIVE SECRET, not an import-time copy: auto-pairing adoption (and
@@ -2770,7 +2886,7 @@ def sync_pull(since: str, request: Request, db: Session = Depends(get_db)):
     ts = request.headers.get("x-cluster-timestamp", "")
     nonce = request.headers.get("x-cluster-nonce", "")
     signature = request.headers.get("x-cluster-signature", "")
-    if not _verify_pull_signature(ts, nonce, signature):
+    if not _verify_pull_signature(ts, nonce, signature, request.url.hostname):
         raise HTTPException(status_code=403, detail="Unauthorized cluster request")
         
     try:
@@ -2844,6 +2960,7 @@ ALLOWED_TEMPLATE_FILES = {
     "toda_summary": "dashboard_template.docx",
 }
 MAX_TEMPLATE_BYTES = 20 * 1024 * 1024  # a real form is a few hundred KB
+MAX_IMPORT_FILE_BYTES = 50 * 1024 * 1024  # a month of Excel rows is a few MB
 
 def _template_status(template_key: str) -> dict:
     filename = ALLOWED_TEMPLATE_FILES[template_key]
@@ -4162,6 +4279,14 @@ async def upload_bulk_files(
             continue
 
         contents = await file.read()
+        # The endpoint is reachable from every machine on the office LAN and
+        # the whole file is held in memory, so a runaway upload is refused
+        # plainly instead of exhausting the sidecar. A month of Excel rows is
+        # a few MB, so 50 MB is far beyond any real import.
+        if len(contents) > MAX_IMPORT_FILE_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"{file.filename} is larger than 50 MB. Split it into smaller files.")
         try:
             if file.filename.endswith(".xlsx") or file.filename.endswith(".csv"):
                 row_dicts = []
@@ -5470,29 +5595,49 @@ def export_mass_backup(
     return Response(content=zip_buffer.getvalue(), media_type="application/zip", headers=headers)
 
 def kill_zombie_port(port):
+    """Frees the API port from a ghost process left by a previous run.
+
+    Every command is a list of arguments, never a shell string: the only
+    values that reach a command are this process's own port number and the
+    PID parsed from the tool's own output, and both are checked before use.
+    """
+    def _kill(pid):
+        pid = str(pid)
+        if not pid.isdigit() or pid == str(os.getpid()):
+            return
+        force_log(f"CRITICAL: Found ghost process (PID: {pid}). Nuking it...")
+        try:
+            if platform.system() == "Windows":
+                subprocess.run(["taskkill", "/PID", pid, "/F"],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+            else:
+                os.kill(int(pid), signal.SIGKILL)
+        except Exception:
+            pass
+
     try:
         if platform.system() == "Windows":
-            output = subprocess.check_output(f"netstat -ano | findstr :{port}", shell=True, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL).decode()
-            for line in output.strip().split('\n'):
-                if "LISTENING" in line:
-                    pid = line.strip().split()[-1]
-                    if str(pid) != str(os.getpid()):
-                        force_log(f"CRITICAL: Found ghost process (PID: {pid}). Nuking it...")
-                        subprocess.run(f"taskkill /PID {pid} /F", shell=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            output = subprocess.check_output(
+                ["netstat", "-ano"], stdin=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL).decode(errors="replace")
+            for line in output.splitlines():
+                if "LISTENING" in line and f":{port}" in line:
+                    _kill(line.split()[-1])
         else:
             try:
-                output = subprocess.check_output(f"lsof -t -i:{port}", shell=True).decode()
-                for pid in output.strip().split('\n'):
-                    if pid and str(pid) != str(os.getpid()):
-                        force_log(f"CRITICAL: Found ghost process (PID: {pid}). Nuking it...")
-                        os.system(f"kill -9 {pid}")
+                output = subprocess.check_output(
+                    ["lsof", "-t", f"-i:{port}"], stdin=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL).decode(errors="replace")
+                pids = output.split()
             except Exception:
-                output = subprocess.check_output(f"fuser {port}/tcp 2>/dev/null", shell=True).decode()
-                for pid in output.strip().split():
-                    if pid and str(pid) != str(os.getpid()):
-                        force_log(f"CRITICAL: Found ghost process (PID: {pid}). Nuking it...")
-                        os.system(f"kill -9 {pid}")
-    except Exception as e:
+                output = subprocess.run(
+                    ["fuser", f"{port}/tcp"], capture_output=True,
+                    text=True, stdin=subprocess.DEVNULL).stdout
+                pids = output.split()
+            for pid in pids:
+                _kill(pid)
+    except Exception:
         pass
 
 def _log_bind_time(host, port):

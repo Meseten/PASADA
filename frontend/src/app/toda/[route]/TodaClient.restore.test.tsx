@@ -8,7 +8,7 @@ import { render, screen, waitFor, cleanup } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
 const { fetchWithAuthMock, confirmDialogMock } = vi.hoisted(() => ({
-  fetchWithAuthMock: vi.fn(),
+  fetchWithAuthMock: vi.fn<(url: string, init: { method?: string; body?: string }) => unknown>(),
   confirmDialogMock: vi.fn(),
 }))
 
@@ -31,7 +31,7 @@ vi.mock("next/navigation", () => ({
 import TodaClient from "./TodaClient"
 
 type FetchInit = { method?: string; body?: string }
-type Handler = (url: string, init: FetchInit) => any
+type Handler = (url: string, init: FetchInit) => unknown
 
 const MEMBER = {
   id: "REC-1",
@@ -71,7 +71,7 @@ function mountToda(role: string) {
 }
 
 const POSTS = () =>
-  fetchWithAuthMock.mock.calls.filter(([, i]: any) => i?.method === "POST")
+  fetchWithAuthMock.mock.calls.filter(([, i]) => i?.method === "POST")
 
 beforeEach(() => {
   fetchWithAuthMock.mockReset()
@@ -104,7 +104,7 @@ describe("TodaClient — RESTORE VIA HISTORY (CHANGE 1)", () => {
     await screen.findByText("JUAN DELA CRUZ", {}, { timeout: 3000 })
     await userEvent.click(screen.getByLabelText("Record History"))
     expect(
-      fetchWithAuthMock.mock.calls.some(([u]: any) => String(u).includes("/tickets/for-record/REC-1")),
+      fetchWithAuthMock.mock.calls.some(([u]) => String(u).includes("/tickets/for-record/REC-1")),
     ).toBe(true)
 
     const btn = await screen.findByRole("button", { name: "Request Restore" })
@@ -117,7 +117,7 @@ describe("TodaClient — RESTORE VIA HISTORY (CHANGE 1)", () => {
       expect.objectContaining({ mode: "prompt", title: "Request restore — SBN-1" }),
     )
     await waitFor(() => {
-      const post = POSTS().find(([u]: any) => String(u).includes("/api/restore-records/ticket"))
+      const post = POSTS().find(([u]) => String(u).includes("/api/restore-records/ticket"))
       expect(post).toBeTruthy()
       const [, init] = post as [string, FetchInit]
       expect(JSON.parse(init.body!)).toEqual({
@@ -176,7 +176,7 @@ describe("TodaClient — RESTORE VIA HISTORY (CHANGE 1)", () => {
     await userEvent.click(btn)
 
     await waitFor(() =>
-      expect(fetchWithAuthMock.mock.calls.some(([u, i]: any) => i?.method === "POST" && String(u).includes("/api/restore-records/ticket"))).toBe(true),
+      expect(fetchWithAuthMock.mock.calls.some(([u, i]) => i?.method === "POST" && String(u).includes("/api/restore-records/ticket"))).toBe(true),
     )
     // Success closes the History dialog.
     await waitFor(() => expect(screen.queryByText("This record is deleted.")).not.toBeInTheDocument())
@@ -227,7 +227,7 @@ describe("TodaClient — UNDO TOAST after delete (CHANGE 3)", () => {
     await userEvent.click(undoBtn)
 
     await waitFor(() =>
-      expect(fetchWithAuthMock.mock.calls.some(([u, i]: any) => i?.method === "POST" && String(u).includes("/api/operators/REC-1/restore"))).toBe(true),
+      expect(fetchWithAuthMock.mock.calls.some(([u, i]) => i?.method === "POST" && String(u).includes("/api/operators/REC-1/restore"))).toBe(true),
     )
     // After the undo, the banner is gone.
     await waitFor(() => expect(screen.queryByText(/Deleted 1 record\(s\)\./)).not.toBeInTheDocument())

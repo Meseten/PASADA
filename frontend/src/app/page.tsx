@@ -2,16 +2,19 @@
 "use client";  
   
 import { useState, useEffect } from "react";  
+import Image from "next/image";
 import { useRouter } from "next/navigation";  
 import { Eye, EyeOff, Loader2, Moon, Sun, ShieldQuestion, ArrowLeft, KeyRound, Lock } from "lucide-react";  
 import { useTheme } from "next-themes";  
 import { API_URL, describeAuthError } from "@/lib/api";  
+import { useMounted, useStoredString } from "@/lib/client-store";
+
+type TauriWindow = Window & { __TAURI_INTERNALS__?: unknown };
 
 function ThemeToggle() {  
   const { theme, setTheme } = useTheme();  
-  const [mounted, setMounted] = useState(false);  
+  const mounted = useMounted();  
 
-  useEffect(() => setMounted(true), []);  
   if (!mounted) return <div className="absolute top-6 right-6 w-10 h-10" />;  
 
   // Same status semantics as the sidebar control: the icon shows which mode
@@ -44,7 +47,13 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false);  
   const [error, setError] = useState("");  
   const [loading, setLoading] = useState(false);  const [serverReady, setServerReady] = useState(false); 
-  const [isCheckingSession, setIsCheckingSession] = useState(true); 
+  // The session cookie (a token in localStorage) is read through the
+  // browser store, so the prerendered HTML and the window agree without a
+  // second render pass. While the page has not mounted yet, the spinner is
+  // the right answer for the first frame.
+  const mounted = useMounted();
+  const storedToken = useStoredString(["token", "pasada_token"], "")[0];
+  const isCheckingSession = !mounted;
 
   // DIAGNOSTIC STATE
   const [connError, setConnError] = useState("");
@@ -69,7 +78,7 @@ export default function Login() {
   // still covers plain-browser contexts (e2e, dev server) where no Tauri
   // event source exists.
   useEffect(() => {
-    if (typeof window === "undefined" || !(window as any).__TAURI_INTERNALS__) return;
+    if (typeof window === "undefined" || !(window as TauriWindow).__TAURI_INTERNALS__) return;
     let unlisten: (() => void) | undefined;
     import("@tauri-apps/api/event").then(async ({ listen }) => {
       type BackendStatus = { type: "ready" } | { type: "failed"; message?: string };
@@ -101,13 +110,12 @@ export default function Login() {
   const [registrationOpen, setRegistrationOpen] = useState(true);
 
   useEffect(() => {  
-    if (typeof window !== "undefined" && (localStorage.getItem("token") || localStorage.getItem("pasada_token"))) {  
+    if (storedToken) {  
       router.replace("/dashboard");  
       return;  
     }  
-    setIsCheckingSession(false);  
   
-    let interval: NodeJS.Timeout;  
+    let ready = false;
     const checkServer = async () => {  
       try {  
         const res = await fetch(`${API_URL}/health?_t=${Date.now()}`, {  
@@ -117,7 +125,7 @@ export default function Login() {
         if (res.ok) {  
           setServerReady(true);  
           setConnError(""); // Clear error on success
-          if (interval) clearInterval(interval);  
+          ready = true;
         } else {
           setConnError(`Server returned status: ${res.status}`);
         }
@@ -126,21 +134,19 @@ export default function Login() {
         // link would only produce an error banner.
         try {
           const probe = await fetch(`${API_URL}/signup/open?_t=${Date.now()}`, { cache: "no-store" });
-          if (probe.ok) setRegistrationOpen((await probe.json()).open === true);
+          if (probe.ok) setRegistrationOpen(((await probe.json()) as { open?: boolean }).open === true);
         } catch {
           /* probe failure keeps the default; the server answer still guards */
         }
-      } catch (e: any) {  
+      } catch (e) {  
         setServerReady(false);  
-        setConnError(e.message || String(e));
+        setConnError(e instanceof Error ? e.message : String(e));
       }  
     };  
-    checkServer();  
-    interval = setInterval(checkServer, 1000);  
-    return () => {  
-      if (interval) clearInterval(interval);  
-    };  
-  }, [router]);  
+    void checkServer();  
+    const timer = setInterval(() => { if (!ready) void checkServer(); }, 1000);  
+    return () => clearInterval(timer);  
+  }, [router, storedToken]);  
   
   const handleLogin = async (e: React.FormEvent) => {  
     e.preventDefault();  
@@ -317,7 +323,7 @@ export default function Login() {
   
       <div className="max-w-md w-full bg-card border border-border p-8 rounded-2xl shadow-xl min-h-[560px] flex flex-col">
         <div className="flex flex-col items-center mb-8">  
-          <img src="/TFRU.png" alt="TFRU Logo" className="w-20 h-20 object-contain mb-2 rounded-full shadow-md border border-border" />  
+          <Image src="/TFRU.png" alt="TFRU Logo" width={80} height={80} priority className="w-20 h-20 object-contain mb-2 rounded-full shadow-md border border-border" />  
           <h1 className="text-3xl font-black tracking-tight text-slate-900 dark:text-white">PASADA</h1>  
           <p className="text-muted-foreground mt-1 text-sm font-medium">
             {mode === "login" ? "Franchise Registry System" : "Account Recovery"}

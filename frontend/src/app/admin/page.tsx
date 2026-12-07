@@ -10,10 +10,11 @@ import { API_URL, fetchWithAuth } from "@/lib/api";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import OfficeAccounts from "@/components/office-accounts";
+import { useMounted, useStoredString } from "@/lib/client-store";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
+import { SkeletonBlock } from "@/components/ui/page-skeleton";
 
 interface Toast { id: number; message: string; type: "success" | "error"; }
-interface ManagedUser { username: string; full_name: string; role: string; has_password: boolean; is_deactivated: boolean; last_login: string | null; }
 interface TemplateInfo { key: string; filename: string; installed: boolean; size: number; modified: string | null; }
 interface Diagnostics {
   runtime: { python: string; platform: string; machine: string; pid: number; started: string };
@@ -53,16 +54,19 @@ const TICKET_LABELS: Record<string, string> = {
 
 export default function AdminConsole() {
   const router = useRouter();
-  const [role, setRole] = useState<string | null>(null);
   const [adminNeeded, setAdminNeeded] = useState(false);
-  const [roleLoaded, setRoleLoaded] = useState(false);
+  // Bootstrap promotes the signed-in clerk in place, before the stored role
+  // catches up, so the page keeps that promoted role over the stored one.
+  const [promotedRole, setPromotedRole] = useState<string | null>(null);
+  const roleLoaded = useMounted();
+  const storedRole = useStoredString(["pasada_role"], "")[0];
+  const role = promotedRole ?? storedRole;
   const [activeTab, setActiveTab] = useState<(typeof TABS)[number]["id"]>("operational");
 
   // Bootstrap: first account promotes itself when no admin exists yet.
   const [bootstrapPassword, setBootstrapPassword] = useState("");
   const [bootstrapConfirm, setBootstrapConfirm] = useState("");
   const [bootstrapping, setBootstrapping] = useState(false);
-  const [myUsername] = useState(() => typeof window !== "undefined" ? (localStorage.getItem("pasada_full_name") || "").trim().toUpperCase() : "");
 
   // Templates.
   const [templates, setTemplates] = useState<TemplateInfo[]>([]);
@@ -88,10 +92,7 @@ export default function AdminConsole() {
   }, []);
 
   useEffect(() => {
-    const stored = localStorage.getItem("pasada_role") || "";
-    setRole(stored);
-    setRoleLoaded(true);
-    if (stored === "Admin") {
+    if (role === "Admin") {
       fetchWithAuth(`${API_URL}/admin/diagnostics`).then(async res => {
         if (res.ok) setDiagnostics(await res.json());
       }).catch(() => {});
@@ -105,7 +106,7 @@ export default function AdminConsole() {
         if (res.ok) setTickets(await res.json());
       }).catch(() => {});
     }
-  }, []);
+  }, [role]);
 
   // A clerk sees the bootstrap panel only when the office truly has no admin.
   useEffect(() => {
@@ -132,7 +133,7 @@ export default function AdminConsole() {
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         localStorage.setItem("pasada_role", "Admin");
-        setRole("Admin");
+        setPromotedRole("Admin");
         setAdminNeeded(false);
         showToast(data.message || "This account is now the office Admin.", "success");
       } else {
@@ -377,15 +378,15 @@ export default function AdminConsole() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="bg-card border border-border rounded-2xl p-5 shadow-sm">
               <p className="text-xs font-black uppercase tracking-wider text-muted-foreground">Activity entries (all time)</p>
-              <div className="text-3xl font-black mt-1">{overview ? overview.total_logs : <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" aria-label="Loading" />}</div>
+              <div className="text-3xl font-black mt-1">{overview ? overview.total_logs : <SkeletonBlock className="h-8 w-20" />}</div>
             </div>
             <div className="bg-card border border-border rounded-2xl p-5 shadow-sm">
               <p className="text-xs font-black uppercase tracking-wider text-muted-foreground">Last 7 days</p>
-              <div className="text-3xl font-black mt-1">{overview ? overview.logs_last_7_days : <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" aria-label="Loading" />}</div>
+              <div className="text-3xl font-black mt-1">{overview ? overview.logs_last_7_days : <SkeletonBlock className="h-8 w-20" />}</div>
             </div>
             <div className="bg-card border border-border rounded-2xl p-5 shadow-sm">
               <p className="text-xs font-black uppercase tracking-wider text-muted-foreground">Most recent activity</p>
-              <div className="text-base font-black mt-2 truncate">{overview ? fmtWhen(overview.last_activity) : <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" aria-label="Loading" />}</div>
+              <div className="text-base font-black mt-2 truncate">{overview ? fmtWhen(overview.last_activity) : <SkeletonBlock className="h-5 w-40" />}</div>
             </div>
           </div>
           <div className="bg-card border border-border rounded-2xl p-6 shadow-sm">
@@ -399,14 +400,14 @@ export default function AdminConsole() {
                     <Tooltip
                       cursor={{ fill: "rgba(59,130,246,0.08)" }}
                       contentStyle={{ fontSize: "11px", borderRadius: "6px", border: "1px solid var(--border)", backgroundColor: "var(--card)", color: "var(--card-foreground)" }}
-                      formatter={(value: any) => [value, "actions"]}
+                      formatter={(value) => [value, "actions"]}
                     />
                     <Bar dataKey="count" fill="#3b82f6" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
             ) : (
-              <p className="text-sm text-muted-foreground font-medium">Loading the week's activity…</p>
+              <SkeletonBlock className="h-44 w-full" />
             )}
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
