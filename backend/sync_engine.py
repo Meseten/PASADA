@@ -5,6 +5,7 @@ import hmac
 import hashlib
 import secrets
 import base64
+import json
 import requests
 import os
 import uuid
@@ -258,6 +259,7 @@ try:
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import rsa, padding as asym_padding
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
     _CRYPTO_OK = True
 except Exception:  # pragma: no cover - the wheel ships with the app
     _CRYPTO_OK = False
@@ -858,6 +860,57 @@ def _broadcast_nonce_seen(nonce: str, now: float) -> bool:
 def _hmac_hex(message: bytes) -> str:
     return hmac.new(CLUSTER_SECRET.encode('utf-8'), message, hashlib.sha256).hexdigest()
 
+
+# ENCRYPTED SYNC PAYLOAD (v1): the pull request is HMAC-signed, but the
+# response used to be plain JSON on the wire. That meant a router, Wi-Fi, or
+# any passive tap could read every record and every bcrypt hash even though
+# it could not forge a request. The response is now an AES-256-GCM envelope.
+# The key is derived from the live cluster secret with HKDF and is separate
+# from the HMAC key. The request nonce is the AAD, so a captured response
+# cannot be replayed against a different pull. A plaintext response is
+# refused, not accepted as a downgrade.
+SYNC_PAYLOAD_FORMAT = "PASADA_SYNC_V1"
+
+
+def _sync_payload_key() -> bytes:
+    if not _CRYPTO_OK:
+        raise RuntimeError("sync payload encryption requires the cryptography package")
+    return HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=b"PASADA-SYNC-PAYLOAD",
+        info=b"AES-256-GCM v1",
+    ).derive(CLUSTER_SECRET.encode('utf-8'))
+
+
+def encrypt_sync_payload(payload: dict, request_nonce: str) -> dict:
+    """Wrap a pull response for the peer that made this signed request."""
+    nonce = os.urandom(12)
+    aad = f"{SYNC_PAYLOAD_FORMAT}:{request_nonce}".encode('utf-8')
+    plaintext = json.dumps(payload, separators=(",", ":"), default=str).encode('utf-8')
+    ciphertext = AESGCM(_sync_payload_key()).encrypt(nonce, plaintext, aad)
+    return {
+        "format": SYNC_PAYLOAD_FORMAT,
+        "nonce": base64.b64encode(nonce).decode('ascii'),
+        "ciphertext": base64.b64encode(ciphertext).decode('ascii'),
+    }
+
+
+def decrypt_sync_payload(envelope, request_nonce: str) -> dict:
+    """Open a peer's encrypted pull response. Plaintext is a hard failure."""
+    if not isinstance(envelope, dict) or envelope.get("format") != SYNC_PAYLOAD_FORMAT:
+        raise ValueError("peer did not send an encrypted sync payload")
+    try:
+        nonce = base64.b64decode(envelope["nonce"], validate=True)
+        ciphertext = base64.b64decode(envelope["ciphertext"], validate=True)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("malformed encrypted sync payload") from exc
+    if len(nonce) != 12:
+        raise ValueError("malformed encrypted sync payload")
+    aad = f"{SYNC_PAYLOAD_FORMAT}:{request_nonce}".encode('utf-8')
+    plaintext = AESGCM(_sync_payload_key()).decrypt(nonce, ciphertext, aad)
+    return json.loads(plaintext.decode('utf-8'))
+
 def build_discovery_payload(local_ip: str, now: float = None) -> bytes:
     """PASADA_NODE:<ver>:<ip>:<timestamp>:<nonce>:<name>:<hmac>, secret never on the wire.
 
@@ -1158,6 +1211,14 @@ def notify_users_changed():
     """Called by main.py after any user-mutating action commits (create,
     password reset, deactivate, reactivate, bootstrap, recovery promote).
     Other machines pull within seconds instead of waiting for the cycle."""
+    broadcast_nudge()
+
+def notify_records_changed():
+    """Called by main.py after a registry write commits (create, edit,
+    renewal, delete, restore, undo, route delete, database restore). Peers
+    pull immediately instead of waiting up to ten seconds, so an edit made
+    here shows up on the other computers in about a second. The ten-second
+    pull loop stays as the safety net if the datagram is lost."""
     broadcast_nudge()
 
 def get_local_ip():
@@ -1712,7 +1773,8 @@ def sync_with_peers():
                         # pulling nothing forever.
                         raise RuntimeError(f"peer answered {response.status_code}")
                     if response.ok:
-                        incoming_data = response.json()
+                        incoming_data = decrypt_sync_payload(
+                            response.json(), nonce)
                         # A pull that reaches a working peer clears its miss
                         # streak, so a flaky network frame is not counted
                         # against it forever.

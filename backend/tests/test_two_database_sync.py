@@ -222,7 +222,7 @@ def _run_one_cycle(sessions_b):
                 timeout=10,
             )
             response.raise_for_status()
-            incoming = response.json()
+            incoming = sync_engine.decrypt_sync_payload(response.json(), nonce)
             # Same merge code the production sync loop runs.
             sync_engine._merge_incoming_users(db, incoming.get("users", []))
             db.commit()

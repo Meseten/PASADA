@@ -18,15 +18,9 @@
 # folder, and every hidden import the engine needs is listed here — so no more
 # long --hidden-import lines on the command line.
 
-a = Analysis(
-    ['main.py'],
-    pathex=[],
-    binaries=[],
-    datas=[
-        ('template.docx', '.'),
-        ('dashboard_template.docx', '.'),
-    ],
-    hiddenimports=[
+import sys
+
+hiddenimports = [
         # uvicorn's optional parts are imported dynamically at runtime
         'uvicorn.logging',
         'uvicorn.loops',
@@ -52,7 +46,28 @@ a = Analysis(
         # used inside functions (lazy imports PyInstaller cannot see)
         'pypdf',
         'psutil',
+]
+
+# pywin32 only exists on Windows. Its COM modules are imported inside the
+# Word-rendering functions, so list them explicitly instead of relying on
+# PyInstaller's function-level static analysis for the PDF path.
+if sys.platform == 'win32':
+    hiddenimports += [
+        'pythoncom',
+        'pywintypes',
+        'win32com',
+        'win32com.client',
+    ]
+
+a = Analysis(
+    ['main.py'],
+    pathex=[],
+    binaries=[],
+    datas=[
+        ('template.docx', '.'),
+        ('dashboard_template.docx', '.'),
     ],
+    hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

@@ -77,21 +77,23 @@ Open **http://localhost:3000** in the browser (Firefox is fine).
 
 The full battery is the first check after any change. All three commands
 must pass before code is considered done. Test counts were verified on
-November 21, 2026; the current values and the executed results are listed in
+December 8, 2026; the current values and the executed results are listed in
 `CURRENT_STATE.md` and `docs/TESTING_AUDIT.md`.
 
 ```bash
-# Backend: 233 tests across 25 files (endpoints, PIN pairing, sync security,
-# business logic, uploads, performance incl. 50k scale, backup restore,
-# protocol version, migration, restore flow). The two performance tests are
-# timing budgets: on a loaded 2-core machine they miss (measured 0.46s vs
-# the 0.300s write budget, 19.9s vs the 15s 50k budget); run them alone.
+# Backend: 247 collected tests across 23 files (endpoints, PIN pairing, sync
+# security, business logic, uploads, performance incl. 50k scale, backup
+# restore, protocol version, migration, restore flow). The two performance
+# tests are timing budgets: on a loaded machine they can miss (measured 0.454s
+# vs the 0.300s write budget on December 8, 2026; the 50k read test passed that
+# day). Run them alone before treating a miss as a regression.
 cd pasada/backend
 source venv/bin/activate
 pytest                        # full suite
 pytest --cov                  # with statement coverage report
 
-# Frontend: 30 vitest unit tests (restore UI, pairing panel, API client, ...)
+# Frontend: 51 vitest tests in 12 files (restore UI, pairing panel, API client,
+# session diagnostics, backup snooze, dashboard, ...)
 export PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH"
 cd ../frontend
 npx vitest run
@@ -100,8 +102,8 @@ npx vitest run
 npx tsc --noEmit
 ```
 
-The main backend test files and what they pin. The suite has 25 files, 229 test functions and
-233 collected items; the table shows the ones that cover the risky paths. SBN below means the
+The main backend test files and what they pin. The suite has 23 files, 241 test functions and
+247 collected items; the table shows the ones that cover the risky paths. SBN below means the
 Sangguniang Bayan Number, the franchise number assigned to one tricycle slot:
 
 | File | Pins |
@@ -192,7 +194,9 @@ chmod +x src-tauri/target/release/bundle/appimage/PASADA_*_amd64.AppImage
 ./src-tauri/target/release/bundle/appimage/PASADA_*_amd64.AppImage
 ```
 
-That is `scripts/build-linux-appimage.sh`, which also finishes the packaging
+That is `scripts/build-linux-appimage.sh`. It rebuilds the PyInstaller sidecar
+and copies it into Tauri resources before the frontend and Rust build, so the
+packaged engine always comes from this source tree. It also finishes the packaging
 by hand because Tauri's own AppImage step fails on this machine in three
 places. linuxdeploy needs FUSE (the script sets
 `APPIMAGE_EXTRACT_AND_RUN=1`). linuxdeploy then walks the bundled Python
@@ -238,7 +242,7 @@ still navigates at 1024 px, the tightest the window can get.
 
 ```bash
 cd pasada/frontend
-npx playwright test --project=chromium   # 8 tests: 4 core flows + 4 window tests
+npx playwright test --project=chromium   # 13 tests: 4 packaged smoke + 5 core flows + 4 window tests
 ```
 
 ## 7e. Peer-to-peer sync without internet
@@ -305,11 +309,13 @@ PASADA_E2E_BACKEND_BIN="$PWD/src-tauri/backend/pasada-backend" \
   npx playwright test --project=chromium e2e/packaged-smoke.spec.ts
 ```
 
-Run against 0.82.14 on December 6, 2026: 4 passed, twice, the second time
-against a freshly rebuilt sidecar (`sha256
-435f4ec7cad4bfdc0485384016236df5630ad90c9e15ead9ec4975745f066a1e`). The
-`webkit` project needs `npx playwright install webkit` first; the machine that
-built 0.82.14 did not have it, so the WebKit run was not made.
+Run against 0.82.16 on December 7, 2026: 4 passed against the freshly rebuilt
+sidecar (`sha256
+e92f0989cca151a8de925e7eaae7efc58d280fe30ccacae833be329b6e10373a`). The
+full chromium project also passed 13 of 13 (packaged smoke, the five core
+flows including the backup-banner dismissal, and the responsive window
+checks). The `webkit` project needs `npx playwright install webkit` first; the
+machine that built 0.82.14 did not have it, so the WebKit run was not made.
 
 The AppImage window itself can only be checked by eye or by a virtual display.
 A headless boot, useful when no one is at the computer, looks like this:
@@ -324,9 +330,16 @@ xwininfo -root -tree -display :98       # a 1280x720 "PASADA" window
 
 The shell log should name the sidecar it launched
 (`launching onedir backend at .../usr/lib/PASADA/backend/pasada-backend`)
-followed by `port reachable; emitting ready`. Repeated on December 6, 2026 with
-the rebuilt AppImage: `/health` answered `{"status":"online"}`, `xwininfo`
-listed a 1280x720 `PASADA` window, and a frame captured with
+followed by `port reachable; emitting ready`. Repeated on December 8, 2026 with
+the rebuilt AppImage (106,600,952 bytes, `sha256
+2f45e433e262d673fde8c5c935c4dc6cadb879dda8e35d507e8732e2dae1b5f2`): `/health`
+answered `{"status":"online"}` on loopback, `xwininfo` listed a 1280x720 `PASADA` window,
+a GET of `/health` carried `X-Content-Type-Options`, `X-Frame-Options`,
+`Referrer-Policy`, `Content-Security-Policy` and `Cache-Control: no-store`,
+`/docs` returned 404. The same app reached through the machine's LAN address
+returned 403 for `/health`, `/users`, and `/token`, while a correctly signed
+`/api/sync/pull` returned 200 with only `ciphertext`, `format`, and `nonce`.
+A frame was captured with
 `ffmpeg -f x11grab -video_size 1440x900 -i :98 -frames:v 1 shot.png` showed
 the login screen instead of a black window. `scrot` and ImageMagick are not
 installed on this machine, ffmpeg is. The `pasada-backend` inside the AppImage
@@ -381,20 +394,27 @@ debug session once, so they are written down:
   `pip -V` after activating, or rebuild the venv with `python -m venv venv
   --clear` when packages look stale.
 
-Build and place (both directions documented):
+`frontend/scripts/build-linux-appimage.sh` now rebuilds the ONEDIR sidecar and
+copies it into `src-tauri/backend/` before Tauri runs, so a local AppImage cannot
+silently contain the previous backend. Set `SKIP_BACKEND_REBUILD=1` only when you
+have just done the same steps by hand.
+
+The manual equivalent:
 
 ```bash
 cd pasada/backend
 source venv/bin/activate
-pyinstaller --clean --noconfirm pasada-backend.spec        # ONEDIR, the app's layout
+venv/bin/python -m PyInstaller --clean --noconfirm pasada-backend.spec  # ONEDIR, the app's layout
+rm -rf ../frontend/src-tauri/backend/*
 cp -r dist/pasada-backend/. ../frontend/src-tauri/backend/ # bundle resources
 # The release app runs from target/release/backend/: copy the same folder
 # contents there too when testing the packaged app without a fresh build.
-# Then: cd ../frontend && npm run tauri build
+# Then: cd ../frontend && SKIP_BACKEND_REBUILD=1 bash scripts/build-linux-appimage.sh
 ```
 
-After replacing the binary, restart the app and check
-`PASADA_CRASH_LOG.txt` beside the app for
-`All libraries loaded successfully!` — that line is the crypto wheel
-loading; without it signing and pairing refuse to work and the Connections
-card will show "pairing security missing".
+After replacing the binary, restart the app and check `PASADA_CRASH_LOG.txt`
+in the per-user data folder, not beside the executable: `platformdirs.user_data_dir("PASADA", "LGU")`
+resolves to `~/.local/share/PASADA` on Linux and `%LOCALAPPDATA%\LGU\PASADA`
+on Windows. Look for `All libraries loaded successfully!` there, because that
+line is the crypto wheel loading. Without it signing and pairing refuse to
+work and the Connections card will show "pairing security missing".

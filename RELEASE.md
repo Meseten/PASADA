@@ -1,7 +1,23 @@
 # Releasing PASADA
 
-*Current version: 0.82.14 (November 20, 2026). The version record and the
+*Current version: 0.82.16 (December 8, 2026). The version record and the
 software counts are listed in `CURRENT_STATE.md` in the repository root.*
+
+**Upgrade the whole office together.** 0.82.16 changed the sync wire format:
+the pull response is now encrypted and plaintext responses are refused. A
+0.82.16 computer will not sync with an older build, and an older build will
+not read a 0.82.16 response. Update every office computer before expecting
+records to move.
+
+**Installing does not touch the registry database.** The Windows installers
+replace program files under the install directory. The database, keys, logs,
+templates, and backups live in `%LOCALAPPDATA%\LGU\PASADA` for the signed-in
+Windows account, outside the install directory. The schema layer only adds
+missing columns. A simulated upgrade of the live 6,136-record database with
+the 0.82.16 sidecar kept every count identical and passed `PRAGMA
+integrity_check`. Install and run PASADA under the same Windows account that
+holds the office data. A different Windows login has its own empty
+`%LOCALAPPDATA%` and will not see the first account's database.
 
 A release ships **two signed platforms**: Windows (NSIS installer, plus MSI)
 and Linux (AppImage, plus the `.AppImage.tar.gz` updater bundle). The Word
@@ -74,10 +90,16 @@ The build is ONEDIR. `dist/pasada-backend/` holds `pasada-backend.exe` plus an
 lists it under `bundle.resources` as `backend/`, and `src-tauri/src/lib.rs`
 launches `backend/pasada-backend(.exe)` from the resource directory, falling
 back to the folder beside the executable during local runs. The spec carries
-both `.docx` templates and every hidden import the engine needs (uvicorn,
-passlib/bcrypt, jose, pypdf, psutil, multipart, and the Windows-only
-`pythoncom` / `win32com` that make Word-rendered PDFs work), so no
-`--hidden-import` list belongs on the command line.
+both `.docx` templates and the hidden imports the engine needs (uvicorn,
+passlib/bcrypt, jose, pypdf, psutil, multipart), so no `--hidden-import` list
+belongs on the command line. The Word COM modules (`pythoncom`, `pywintypes`,
+`win32com`, `win32com.client`, used for PDF rendering) are imported inside
+functions rather than at module level, so the spec adds them to
+`hiddenimports` explicitly on Windows. That keeps the spec importable on
+Linux, where pywin32 does not exist. The packaged Windows build has still not
+been exercised on this Linux machine, so export one PDF from a Word machine
+after installing a fresh build and treat a silent `.docx` fallback as a
+packaging bug.
 
 ONEDIR is deliberate. The earlier onefile build self-extracted roughly 106 MB
 into a temporary folder on every launch, which measured as the dominant part of
@@ -104,7 +126,14 @@ Output lands in `frontend/src-tauri/target/release/bundle/`:
 - `nsis/PASADA_<ver>_x64-setup.exe` (+ `.sig`) — new installs **and** the
   updater bundle (Tauri v2 `createUpdaterArtifacts: true` re-uses the
   installer; there is no `.zip`).
-- `msi/PASADA_<ver>_x64_en-US.msi` (+ `.sig`) — alternative installer.
+- `msi/PASADA_<ver>_x64_en-US.msi` (+ `.sig`) — per-machine alternative,
+  **not the recommended office installer**. It needs administrator rights
+  (the WiX template uses `InstallScope="perMachine"`), while the in-app
+  updater always applies the NSIS setup, which installs per user. A computer
+  installed from the MSI therefore gets a second per-user copy the first
+  time it updates. Install every Windows PC with `-setup.exe`, or install
+  every PC from the MSI and turn the in-app updater off on those machines.
+  Do not mix the two on one computer.
 
 On Linux the same command with the AppImage target produces the other half:
 
@@ -196,7 +225,7 @@ that happens, delete the release and recreate it.
 
 | Bump | When |
 |------|------|
-| PATCH `0.82.15` | fixes |
+| PATCH `0.82.17` | fixes |
 | MINOR `0.83.0` | feature set |
 | MAJOR `1.0.0` | breaking changes |
 
@@ -210,3 +239,43 @@ that happens, delete the release and recreate it.
 | `checksum error` during update | Installer and `.sig` on the release page are from different builds. Rebuild and re-upload the pair; never hand-swap files. |
 | *Check for Updates* says up to date though a newer release exists | Installed version ≥ manifest version — the stamped versions in step 1 disagreed. Fix the stamp and re-release. |
 | Office machine never sees any release | `latest.json` missing from the release, or not the "latest" release. The endpoint is `releases/latest/download/latest.json`. |
+
+## Windows deployment checklist
+
+Run this list before rolling a build across the office. None of it can be
+verified from the Linux development machine, so each item is a real Windows
+check, not a formality. The full test-by-test acceptance script, including the
+ISO/IEC 25010 release view and sign-off block, is `docs/WINDOWS_UAT.md`.
+
+1. **One install style per computer.** Install every PC with the NSIS
+   `-setup.exe`. The MSI is per machine, the updater always applies NSIS, and
+   mixing them leaves two copies. If IT requires the MSI, disable the in-app
+   updater on those PCs instead of letting it install a second copy.
+2. **Firewall rules.** Both installers add inbound rules scoped to TCP 43888
+   and UDP 54321 on all profiles, and ignore netsh failures, so an installer
+   run without elevation can finish with no rule. The NSIS uninstaller removes
+   both rules. On one fresh PC, confirm Windows Defender Firewall shows the
+   PASADA rules for Private and Domain, then test sync with another computer. A
+   network Windows classifies as Public will still ask before allowing the
+   port, which is expected.
+3. **Code signing.** `tauri.conf.json` has no Authenticode configuration, so
+   installers are unsigned and SmartScreen shows "Windows protected your PC".
+   For production, buy an OV or EV certificate (or use Azure Trusted Signing),
+   add `bundle.windows.certificateThumbprint` plus `digestAlgorithm`, and pass
+   the certificate through the release secrets. Signing also stops antivirus
+   products from quarantining the installer.
+4. **WebView2.** The default `downloadBootstrapper` needs internet during
+   install. If any office PC is offline, switch to `offlineInstaller` and
+   accept an installer roughly 150 MB larger.
+5. **Packaged smoke.** The `release-windows` job installs the NSIS setup
+   silently, launches the installed app and waits for `/health`. It is marked
+   non-blocking, so read its log after every tag. A skipped or failed smoke
+   means the build must be installed by hand before it goes to the office.
+6. **Update once by hand.** Install the previous release, save a record, let
+   Settings > App Updates install the new one, then confirm the new version,
+   the saved record and the backend all survive. This is the only check that
+   covers the Windows sidecar kill, NSIS replacement and relaunch together.
+7. **Crash log.** If the app boots without its engine, read
+   `%LOCALAPPDATA%\LGU\PASADA\PASADA_CRASH_LOG.txt` and confirm it contains
+   `All libraries loaded successfully!`. A missing pythoncom or win32com entry
+   shows up as PDF export failing, not as a boot failure.

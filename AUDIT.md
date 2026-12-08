@@ -10,11 +10,11 @@ is in `../CURRENT_STATE.md`.
 
 | Item | Value |
 |---|---|
-| Application version | 0.82.14 |
+| Application version | 0.82.16 |
 | HTTP endpoints | 89 (41 GET, 35 POST, 10 PUT, 3 DELETE) |
-| Backend tests | 229 test functions (233 collected), in 25 files |
-| Frontend tests | 30 |
-| `main.py` | 5,563 lines |
+| Backend tests | 241 test functions (247 collected), in 23 files |
+| Frontend tests | 51, in 12 files |
+| `main.py` | 5,860 lines |
 
 The endpoint figure was reported as 82 in an earlier draft of this review, then as 81.
 The 82 came from a grep that also matched the `@app.middleware("http")` decorator; the
@@ -141,7 +141,7 @@ Live verification of this pass: scratch stack on 43889 signed in as the test acc
 2. **Discovery signatures authenticate, but the broadcast stays readable:** an eavesdropper still sees *that* a PASADA cluster exists and which IP is talking (the IP is in the signed payload). Replayed broadcasts are refused (nonce cache), and they learn nothing they could use to join or pull: the HMAC key never leaves each machine. Encrypting discovery end-to-end would add a key-distribution step with no office benefit, so it is deliberately not done.
 3. **JWT secret in a file beside the app:** appropriate for a per-machine desktop install; rotation happens by deleting the file (a new one is generated). Not a server secret store, by design.
 4. **In-memory login lockout** resets on backend restart. Accepted for air-gapped simplicity; the audit trail still records attempts.
-5. **`settings/page.tsx` and `tauri.conf.json` version must be bumped in lockstep** (see RELEASE.md). The Settings card is the runtime reminder. (Snapshot note: the version at the time of this pass was `0.82.0`; the current release is `0.82.14`, recorded in section 12.)
+5. **`settings/page.tsx` and `tauri.conf.json` version must be bumped in lockstep** (see RELEASE.md). The Settings card is the runtime reminder. (Snapshot note: the version at the time of this pass was `0.82.0`; the current source tree is `0.82.16`, recorded in section 15.)
 ## 9. Delivery Gate (antislop) results
 
 All hard-gate items pass:
@@ -170,7 +170,7 @@ Liveliness: dials ENERGY 1 / RHYTHM 1 / MOTION 1 are deliberate for a government
 
 Review after the office connected real Windows and Linux machines and hit
 duplicated, reverted, and role-flipped data. Every fix below has a test named
-after it in the backend suite (205 tests passing at the end of that pass; 233 today). Here and
+after it in the backend suite (205 tests passing at the end of that pass; 247 today). Here and
 below, SBN means the Sangguniang Bayan Number, the franchise number the municipal
 council assigns to one tricycle slot.
 
@@ -198,12 +198,12 @@ the same table appears in `../CURRENT_STATE.md`.
 
 | Item | Value | How it was counted |
 |---|---:|---|
-| Application version | 0.82.14 | `tauri.conf.json`, `Cargo.toml`, and `APP_VERSION` agree |
+| Application version | 0.82.16 | `tauri.conf.json`, `Cargo.toml`, `APP_VERSION`, and `.github/version.txt` agree |
 | HTTP endpoints | 89 (41 GET, 35 POST, 10 PUT, 3 DELETE) | `grep -cE "^@app\.(get|post|put|delete|patch)\(" backend/main.py`; the `@app.middleware("http")` decorator is not a route and is excluded |
-| Backend test functions | 229 test functions (233 collected), in 25 files | `grep -rho "def test_" backend/tests` |
+| Backend test functions | 241 test functions (247 collected), in 23 files | `grep -rho "def test_" backend/tests` |
 | Frontend unit tests | 30 | `grep -rho "\b\(it\|test\)("` over the test files |
 | `main.py` | 5,563 lines | `wc -l` |
-| `sync_engine.py` | 1,797 lines | `wc -l` |
+| `sync_engine.py` | 1,946 lines | `wc -l` |
 | `backup_crypto.py` | 77 lines | `wc -l` |
 | `doc_generator.py` | 322 lines | `wc -l` |
 | `database.py` | 235 lines | `wc -l` |
@@ -264,3 +264,95 @@ the backup endpoints are the only new surface.
   AppImage, the four packaged smoke tests passed against that sidecar, and the
   AppImage booted on Xvfb with a 1280x720 `PASADA` window, the login screen drawn,
   and `/health` answering `{"status":"online"}`.
+
+## 14. Release-hardening and review pass, December 7 to 8, 2026
+
+Full review of the uncommitted 0.82.16 work: updater ordering, Windows packaging,
+LAN sync latency, the backup reminder, the login diagnostic, the test harness, and
+the documentation. The suites were re-run on this Linux machine with isolated data
+directories. Windows-only behaviour remains unverified here and is called out below.
+
+### Findings and fixes
+
+| Finding | Fix | Evidence |
+|---|---|---|
+| A dismissed “no backup yet” warning stayed hidden forever, leaving the office with no off-machine copy and no reminder. | The X now stores `{ episode: "none", at }` and hides the warning for seven days. A stale-file dismissal still lasts until the newest file changes. A successful, non-stale backup clears the stored dismissal. | `backup-reminder.test.ts` (six tests), three dashboard component tests, and Playwright FLOW 5, which asserts the snooze toast and the stored timestamp. |
+| Login failures caused by a rejected saved token had no explanation, so unexpected logouts could not be traced. | A 401 on an authenticated request records only the method, path, and time in `pasada_session_end`; the login screen shows that reason. The note is cleared by a successful sign-in or a manual sign-out and never contains a token or query string. | API unit tests assert the record and its contents; a temporary real-stack Playwright run corrupted the token and confirmed the notice on the login page. |
+| `clearAuthAndRedirect` could throw and skip the login redirect when localStorage removal was blocked. | Every token-removal call is guarded, and the auth-expired event is dispatched even when storage refuses. | New unit test spies a throwing `Storage.prototype.removeItem` and confirms the event still fires. |
+| Settings always said an encrypted backup was downloaded and named the file `.psdb`, even when encryption was off and the server returned a plain ZIP. | The filename and toast now follow the live encryption setting, and the health card refreshes after the new archive is written. | `tsc` and the full frontend suite pass; this message path has no dedicated automated test. |
+| Windows updates could leave `pasada-backend.exe` running while the installer replaced its files. | The sidecar is killed and waited for after the update bytes are downloaded and verified, immediately before install. If `install()` fails, the backend is started again. Linux keeps the normal restart path. | `cargo check` and the release build pass; the real Windows install and relaunch remain a manual Windows check. |
+| PyInstaller's function-level analysis might miss the Word COM modules, silently breaking PDF output on Windows. | The spec adds `pythoncom`, `pywintypes`, `win32com`, and `win32com.client` only on Windows. | Spec imports on Linux; packaged Windows PDF export still needs a Word machine. |
+| Remote CI run 17 failed the version guard before building: `main` had `.github/version.txt` at 0.82.15 while the three app files were still 0.82.14. No `v0.82.16` tag or release was created. | All four version fields now read 0.82.16 and `npm run check:versions` passes locally. Under the current workflow a main push bumps to 0.82.17, while a pushed `v0.82.16` tag releases 0.82.16 verbatim. | `check:versions` exit 0; `git status` shows the change still local. |
+| Record writes waited up to one 10-second pull cycle to appear on other computers. | Create, edit, renewal, delete, bulk delete, route delete, restore, undo, and database restore now fire a signed nudge after commit, while the pull loop remains the safety net. | Sync, heartbeat, and failure tests pass; the nudge is best effort by design. |
+| Documentation still described 0.82.14, 30 frontend tests, 25 backend test files, 8 Playwright tests, and said the Windows COM modules were absent from the spec. | README, RELEASE, this audit, `CURRENT_STATE.md`, `TESTING_AUDIT.md`, the Linux runbook, and the frontend README now carry the measured 0.82.16 figures and the shipped behaviours. | The commands and outputs quoted in section 14.2. |
+| The Windows print fallback built a temp path from a webview-supplied `file_name`, so `..\` segments, an absolute path, a Windows device name, or invalid characters could escape the temp folder or make the print fail. | The name is reduced to one base filename, unsafe characters become `_`, trailing dots/spaces/underscores are trimmed, reserved device names are prefixed, and the name is capped at 80 characters. The decoded PDF is also capped at 50 MB before it is written. | Four Rust unit tests cover traversal, Windows-invalid characters, reserved names, empty and overlong names. |
+| A documentation audit contradicted the code on two security-relevant points: it said the sync payload strips password hashes, and an older note said the API binds loopback by default. | The ISO 25010 report now states that bcrypt hashes roam only inside the HMAC-signed pull, and section 14.3 records that the API binds `0.0.0.0` by default for LAN sync while auth routes stay loopback-only. | Code in `sync_engine.py` and `main.py`, plus `test_password_hash_survives_sync_roundtrip`. |
+| No formal Windows acceptance script existed for the actual deployment OS. | Added `docs/WINDOWS_UAT.md`: installation, upgrade, Word PDF, lockout, backup/restore, firewall, ACL, sync, update rollback, accessibility, ISO 25010 mapping, and a sign-off block. | Prepared, not executed. No Windows pass is claimed. |
+| The Windows firewall rule allowed the backend program on every port instead of only the two sync ports, and the NSIS uninstaller left the rules behind. | Both installers now scope the rule to TCP 43888, the UDP discovery rule stays on 54321, and the NSIS post-uninstall hook deletes both rules. | Installer sources reviewed. A real install/uninstall still needs the Windows UAT run. |
+
+### 14.1 Ordered update install
+
+The Windows installer previously started before the sidecar was stopped. The new order is:
+
+1. Reuse the prepared download, or download and signature-verify the update now.
+2. Stop the bundled backend and wait for the process to exit (`stop_backend`, Windows only).
+3. Run `update.install(&bytes)`.
+4. If install returns an error, start the backend again so the login screen still works.
+
+The download happens while the app is still serving requests, so an office computer does not lose the registry during a slow connection. On Windows a successful install exits the process itself, so the later `restart()` normally never runs.
+
+### 14.2 Verification results
+
+| Command | Result |
+|---|---|
+| `npx eslint src` | exit 0 |
+| `npx tsc --noEmit` | exit 0 |
+| `npx vitest run` | 51 passed in 12 files, exit 0 |
+| `npx playwright test --project=chromium` | 13 passed, exit 0 |
+| `npm run build` | exit 0 |
+| `pytest -q` (isolated `PASADA_DATA_DIR`) | 246 passed, 1 failed of 247. The failure is `test_concurrent_write_throughput` (0.464 s per write against a 0.300 s budget) on a heavily loaded desktop. The 50k cold-stats budget passed on this run. |
+| Same performance test alone | Still 0.470 s with every sync nudge disabled, so the miss is machine speed, not the nudge. The threshold was not weakened. |
+| `cargo check` / Tauri release build | exit 0 |
+| `cargo test --lib` | 4 Rust tests passed (traversal, Windows-invalid characters, reserved device names, length and empty-name fallback) |
+| `npm run check:versions` | exit 0, all four fields 0.82.16 |
+| `pytest -q tests/test_admin_console.py` | 9 passed, 51.15 s. Includes a table-token summary upload, a refused summary that leaves the previous file byte-for-byte unchanged, and a Clerk/Admin ticket-visibility split. |
+| Packaged-sidecar template flow | A fresh sidecar accepted a table-based TODA summary (`200`, `recognized_tokens: 2`, found `ROUTE_NAME`/`GRAND_TOTAL`) and refused a summary without them (`400`, naming both missing markers) without replacing the installed file. |
+| Upgrade over real data | A copy of the production database was started with the rebuilt 0.82.16 sidecar. Before and after counts were identical: 6,136 records, 1 account, 156 audit rows, 0 approval tickets. `PRAGMA integrity_check` returned `ok`. |
+| Live database recovery check | The production file held 6,136 registry rows, 5,677 active rows, 0 deleted rows, 1 account, and 156 audit rows. A SQLite-backup-API archive was written outside the project to the app's non-pruned `recovery` folder as `PASADA_Backup_2026-12-08_143146_pre_0.82.16.zip` (876,467 bytes, `sha256 da01af36...`). It contains the same 6,136 records, 1 account, and 156 audit rows. |
+| LAN gate and encrypted envelope (packaged sidecar) | Loopback `/health` 200. The same backend reached through the machine's LAN address returned 403 for `/health` and `/users`. A correctly signed pull returned 200 with only `ciphertext`, `format`, and `nonce`, and no plaintext `users` key. |
+| Packaged AppImage boot on Xvfb | `/health` returned `{"status":"online"}`, window 1280x720, security headers present, and `/docs` returned 404. Loopback `/health` was 200; the same app through the LAN address returned 403 for `/health`, `/users`, and `/token`, while a correctly signed pull returned 200 with only `ciphertext`, `format`, and `nonce`. On a fresh package data folder, signup and bootstrap succeeded, a table-based TODA summary uploaded with 2 recognized tokens, and a summary without the required markers returned 400 without replacing it. The embedded sidecar hash matched `frontend/src-tauri/backend/pasada-backend` (`282e1057...`). Artifact 106,600,952 bytes, `sha256 2f45e433e262d673fde8c5c935c4dc6cadb879dda8e35d507e8732e2dae1b5f2` |
+
+### 14.3 Known limitations
+
+- Windows install, update replacement, Word PDF rendering, firewall prompts, and Authenticode signing cannot be run on this Linux machine. The Windows smoke step in `release.yml` is non-blocking until it is seen green on a Windows runner. The full acceptance script is `docs/WINDOWS_UAT.md`; it is prepared but not executed, so no Windows pass is claimed.
+- The API still binds `0.0.0.0` by default so LAN sync works. Middleware now answers only `/api/sync/pull` to a non-loopback caller; every other route, including auth, admin, diagnostics, downloads, and `/health`, is loopback-only. Sync pulls require the HMAC cluster signature and return an AES-256-GCM envelope bound to the request nonce. `PASADA_API_HOST=127.0.0.1` is the standalone override.
+- The version fix is uncommitted on `main`. A normal push will auto-release 0.82.17; a pushed `v0.82.16` tag releases this tree as 0.82.16 verbatim. Both were left for the owner to time.
+- The local AppImage is signed with a throwaway development key and has no published `.sig` or updater tarball. Office machines must receive a CI-built release.
+- The write-throughput budget misses on this loaded host. The product remains within the documented functional behaviour; the budget needs a quiet machine or a deliberate threshold review, not a skipped assertion.
+
+## 15. Local security verification and certification status, December 8, 2026
+
+A live penetration test ran against an isolated loopback instance, not the office database. The repeatable harness is `backend/tests/live_security_pentest.py`, and the full record is `docs/SECURITY_PENTEST.md`.
+
+| Finding | Severity | Resolution |
+|---|---|---|
+| No response security headers | Medium | Added `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, CSP, and `Cache-Control: no-store` |
+| API schema published on the LAN | Low | `/docs`, `/redoc`, and `/openapi.json` are disabled unless `PASADA_ENABLE_DOCS=1` |
+| bcrypt 72-byte limit not enforced on Admin create and reset | Medium | Pydantic now enforces 8 to 72 characters on every password entry point |
+| ZIP import read the whole archive into memory and had no entry cap | Medium | Streamed from the spooled upload, 500 MB extracted cap, 2,000 entry cap |
+| Foreign preflight returned HTTP 200 with CORS values | Low | Foreign preflight now returns 403 with no CORS headers |
+| Password change did not revoke old 30-day tokens | Medium | Tokens carry a non-reversible password tag and die when the hash changes |
+| Local AppImage build packaged the previous backend sidecar | High (packaging integrity) | `build-linux-appimage.sh` now rebuilds the PyInstaller ONEDIR and copies it into Tauri resources before packaging. `SKIP_BACKEND_REBUILD=1` is available only when the caller just did that by hand. |
+| The PyInstaller shim in the moved venv still pointed at `/home/reben/pasada/...`, a leftover absolute path | Medium (build integrity) | The script invokes `venv/bin/python -m PyInstaller`, not the shim, so a moved or copied venv cannot silently run another install. |
+| Sync response was readable JSON and every authenticated route was on `0.0.0.0` | High | All non-sync routes are loopback-only. Sync responses are AES-256-GCM envelopes under an HKDF key from the live cluster secret, bound to the request nonce. Plaintext responses are refused. |
+| Unattended signed-in window stayed open | Medium | Five minutes without input locks the PIN overlay or signs out when no PIN is saved. Immediate physical access before the timeout still needs the OS lock screen. |
+| Any computer holding the cluster secret can pull the account table | Medium | Endpoint compromise remains inherent to offline peer-to-peer authentication. Transit is encrypted, the secret is owner-only, and a lost machine must be decommissioned and the key rotated. Not claimed closed. |
+| Template upload checked only body paragraphs and only `[SBN_NO]`/`[NAME]`, so a valid TODA summary with table tokens was saved and then warned about | High (document correctness) | Validation now walks every body paragraph including table cells, uses per-form required placeholders, and refuses a file that is missing them before replacing the previous template. Certificate requires `SBN_NO` and `NAME`; summary requires `ROUTE_NAME` and `GRAND_TOTAL` or `TOTAL_TODA`. |
+| Any signed-in Clerk could call `GET /admin/tickets` without `mine=true` and read every other person's requests and reasons | High (privacy) | The endpoint forces `mine=true` for non-Admins. Admins still see the whole queue because they must approve it. A regression test creates two Clerks and an Admin and checks the split. |
+| The encrypted-sync upgrade made older peers unable to exchange records, which can look like missing data | Medium (operational) | Each peer keeps its own SQLite file, and a failed or empty pull cannot truncate it. The live database was verified at 6,136 rows and backed up before the upgrade. All office computers must move to 0.82.16 together. |
+
+The final harness passes 52 of 52 checks. Every high finding in the table is fixed. No critical finding was confirmed. The project is not ISO/IEC 25010 certified and does not claim to be. `docs/CERTIFICATION_READINESS.md` lists the external evidence still required: Windows UAT, independent penetration testing, Authenticode signing, a customer-signed requirements baseline, and an accredited certification audit.
+
+The backend suite now contains 247 collected tests in 23 files. On the final run 246 passed and one load-sensitive timing budget failed (write throughput). The 50k cold-stats budget passed. Both thresholds are unchanged.
+
+The ML engine is covered by `docs/ML_MODEL_CARD.md` and 15 passing tests. It is a KMeans grouping of route density, not a predictive model, and it is not retrained automatically.

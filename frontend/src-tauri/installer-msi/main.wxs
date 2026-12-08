@@ -410,7 +410,7 @@
           ExeCommand="[System64Folder]netsh.exe advfirewall firewall delete-rule name=&quot;PASADA backend sync (UDP)&quot;" />
         <CustomAction Id="PasadaFwAddProg"
           Directory="INSTALLDIR" Execute="immediate" Return="ignore"
-          ExeCommand="[System64Folder]netsh.exe advfirewall firewall add rule name=&quot;PASADA backend sync&quot; description=&quot;PASADA record sharing between office computers&quot; dir=in action=allow program=&quot;[INSTALLDIR]backend\pasada-backend.exe&quot; enable=yes profile=any" />
+          ExeCommand="[System64Folder]netsh.exe advfirewall firewall add rule name=&quot;PASADA backend sync&quot; description=&quot;PASADA record sharing between office computers&quot; dir=in action=allow program=&quot;[INSTALLDIR]backend\pasada-backend.exe&quot; protocol=TCP localport=43888 enable=yes profile=any" />
         <CustomAction Id="PasadaFwAddUdp"
           Directory="INSTALLDIR" Execute="immediate" Return="ignore"
           ExeCommand="[System64Folder]netsh.exe advfirewall firewall add rule name=&quot;PASADA backend sync (UDP)&quot; description=&quot;PASADA discovery broadcasts&quot; dir=in action=allow protocol=UDP localport=54321 enable=yes profile=any" />

@@ -54,6 +54,8 @@ PASADA uses a sidecar pattern: the interface is a Tauri 2 desktop app (Next.js f
 | **Import Records** | Bulk upload of Excel masterlists with deduplication and error logs |
 | **Inactive Operators** | Archive of slots revoked after 2+ years of non-renewal, still printable |
 | **Activity History** | Application-level audit trail of every change: who, what, when, on which route |
+| **My Requests** (`/requests`) | Your own approval requests and their decisions. A Clerk sees only their own filings; an Admin sees the whole queue in the Admin Console |
+| **Admin Console** (`/admin`) | Approvals, diagnostics, office accounts, and template replacement. A template upload is refused, with the previous file untouched, when its required placeholders are missing |
 | **Settings** | Signatory name, saving behavior, PIN, recovery questions, backups, updates, connections |
 
 ## Records and statuses
@@ -88,6 +90,7 @@ SBN stands for **Sangguniang Bayan Number**: the franchise number the municipal 
 
 - KPI cards with plain-word hover explanations; the daily trend is the office's original weekday design (Mon through Sun, all-time).
 - The prediction card estimates how full each route is; its "What Affects This" bars show the factor weights.
+- A backup-health banner appears when this computer has no backup or the newest one is over 48 hours old. With no backup file, the X snoozes it for 7 days so the warning cannot be hidden forever. With a stale file, the X hides it until the newest backup file changes. A fresh backup clears the stored dismissal, so the next stale period warns again.
 - The **Route Info** card shows the population and road length already saved in the database for the selected route. Values prefill from `GET /route_data/{route}`; blank means never set. Saving writes through `POST /route_data/{route}` and the inputs re-sync to what the database holds.
 - Statistical checks (Silhouette, Davies-Bouldin, Calinski-Harabasz) appear under the card with plain-word interpretations.
 
@@ -170,7 +173,7 @@ The first time someone signs in on a computer, PASADA plays a step-by-step walkt
 
 PASADA is a desktop app for a government office, so its security assumptions are explicit:
 
-- **The API listens on the LAN so PASADA computers can sync with each other.** The app window itself talks to `127.0.0.1:43888`; the sync pull endpoint is the only way another machine can read records, and it requires a fresh HMAC-SHA256 signature made with the shared cluster secret (the secret never crosses the network; replayed, stale, or wrongly addressed signatures are refused). Sign-in, first-run registration, the login hint, and both recovery calls answer only the app window on this computer (loopback), so another machine on the office Wi-Fi cannot guess passwords, probe which accounts exist, or claim the first-run account. Set `PASADA_API_HOST=127.0.0.1` to turn sync off on a machine that must stay standalone.
+- **The API listens on the LAN only for encrypted sync.** The app window itself talks to `127.0.0.1:43888`. Every route except `/api/sync/pull` answers only loopback, so another machine cannot use a stolen token against `/users`, `/records`, admin paths, or downloads, and cannot reach `/health`, sign-in, registration, the login hint, or recovery. The sync pull requires a fresh HMAC-SHA256 signature made with the shared cluster secret, and its response is an AES-256-GCM envelope keyed from that secret with HKDF and bound to the request nonce. A router-only LAN, Wi-Fi, a hub, or a passive tap sees timing, addresses, the `since` value, and ciphertext, not record fields, account rows, or bcrypt hashes. Replayed, stale, wrongly addressed, or plaintext responses are refused. All office computers must run 0.82.16 or later before this encrypted sync works. Set `PASADA_API_HOST=127.0.0.1` to turn sync off on a machine that must stay standalone.
 - **The registry on disk is owner-only.** The data folder and the SQLite file, its WAL/SHM journals, the JWT key, the cluster secret, the pairing key, the crash log, and every export are created 0600 inside a 0700 folder on Linux, so another local account on a shared office computer cannot read operator names, plate numbers, or password hashes.
 - **CORS is an allowlist**, not `*`: only the app's own origins (`tauri://localhost`, localhost dev server) receive CORS headers, so a website open in a browser on the same computer cannot read LGU records from the API.
 - **Login is rate-limited:** 5 failed attempts locks the account for 15 minutes, and lockouts are written to the audit log.
@@ -186,7 +189,7 @@ PASADA is a desktop app for a government office, so its security assumptions are
 - **Roles never flip between computers (2026-10-24):** every role, password, and deactivation change carries a timestamp, and a peer can only overwrite an account when its change is newer — an old-engine neighbour can no longer turn your Admin into a Clerk (or vice versa). Sign-in stamps max-merge so "Last seen" matches everywhere.
 - **Records are one row per SBN (2026-10-24):** a synced record whose SBN already exists here updates the existing row instead of stacking a second one, and keeps this machine's row id so History and approval tickets stay linked.
 - **Role changes are a table action:** an Admin changes any other account's role Admin⇄Clerk straight in Manage Office Accounts (self-change is refused; the last active Admin cannot be demoted). It syncs within seconds and is audit-logged as `CHANGE_ROLE`.
-- **The Quick PIN** is stored only as a SHA-256 hash on the device, and the audit log records who changed what, when.
+- **The Quick PIN** is stored only as a SHA-256 hash on the device. After five minutes without keyboard, mouse, touch, or scroll, the window locks to the PIN. With no PIN saved, the session signs out and asks for the password. The audit log records who changed what, when.
 - **Updates are signed:** the Tauri updater verifies the release signature before installing anything.
 
 See `docs/THREAT_MODEL.md` for the full analysis, `docs/ISO25010_COMPLIANCE.md` for the quality-characteristic mapping, and `AUDIT.md` for the audit history.
@@ -244,11 +247,13 @@ A scratch database auto-migrates on first boot; the first account created on it 
 
 ## Packaging and deployment readiness
 
-**Status: ready for office deployment on the Windows packaged build, with the conditions below.** The current version is 0.82.14 (documentation reviewed December 3, 2026); counts and versions are kept in `AUDIT.md` in the repository root.
+**Status: hardening release candidate 0.82.16, pending the Windows acceptance run and a CI-built signed package.** The current source tree is 0.82.16 (documentation reviewed December 8, 2026); counts and versions are kept in `AUDIT.md` in the repository root and `CURRENT_STATE.md` one level above it.
+
+**Version note.** The latest published release is 0.82.15. CI run 17 attempted 0.82.16 but failed the version guard before building, so no `v0.82.16` tag or release exists. This source tree is stamped 0.82.16. Under the current workflow a push to `main` releases 0.82.17, while a pushed `v0.82.16` tag releases 0.82.16 verbatim.
 
 Verified working, with evidence in `AUDIT.md`:
 
-- Records, renewals, Change Motor, deletes with undo, edits, certificates, summaries, batch printing, exports: covered by the backend test suite (233 tests in 25 files) and live click-through. The backend suite was executed on December 5, 2026: 232 of 233 passed; the one miss is the write-throughput timing budget (`test_concurrent_write_throughput`), which measures machine speed. The frontend (30 of 30) and Playwright (8 of 8, every allowed window size from 1024 to 2560 px) suites last ran on December 4, 2026 and were not re-run that day.
+- Records, renewals, Change Motor, deletes with undo, edits, certificates, summaries, batch printing, exports: covered by the backend test suite (247 collected, 241 test functions in 23 files) and live click-through. The backend suite ran on December 8, 2026: 246 of 247 passed. The one miss is the write-throughput timing budget (`test_concurrent_write_throughput`, 0.464 s per write against a 0.300 s budget), measured while this desktop was heavily loaded. The 50k cold-stats budget passed on the final run. The assertion was not weakened; the miss is recorded as an environment limit that must be re-benchmarked on the office PCs. The frontend suite passed 51 tests in 12 files on December 8, 2026, and Playwright passed 13 of 13 chromium tests (packaged smoke, five core flows, and the window-size checks) on December 7, 2026. A local security penetration test passed 52 of 52 checks, recorded in `docs/SECURITY_PENTEST.md`.
 - LAN sync: signed discovery and pulls verified end to end, including replay, stale, wrong-secret, and wrong-address refusals. Two real engines on one isolated network segment (no internet at all) discovered each other, auto-paired, and exchanged records in one cycle in both directions, also when one of them advertised a wrong network-card address. The two packaged AppImage builds (0.82.14, built December 5, 2026) were run the same way on that segment with no route off it: they paired in about 2 seconds, both Connections cards showed the other computer, both Test computers now reports said "Connected and trusted", both showed the same cluster fingerprint, and a record created on one arrived on the other in about 2 seconds.
 - Updates: check, background prepare, three install preferences, signature verification; the Rust side is `cargo check`-clean.
 - Both themes fully styled, tooltips and popovers verified against every window edge, no page overflow.
@@ -260,6 +265,7 @@ Before handing a build to the office:
 3. **Updater endpoint.** Releases must be published to the official GitHub releases page with valid minisign signatures, or update checks fail by design. The tag push does this; verify the release page shows `latest.json` before telling the office to check for updates.
 4. **Office network.** UDP broadcast must be allowed on the office router for discovery; machines find each other only on the same subnet and need no internet connection. A Wi-Fi guest network or a router's "client isolation" setting blocks computer-to-computer traffic and must be off.
 5. **First-run account.** Create the real office account on first launch of the packaged build; signup closes permanently after that.
+6. **Windows acceptance.** Run `docs/WINDOWS_UAT.md` on the office hardware. It covers clean install, upgrade, Word PDF output, firewall, ACLs, lockout, sync, restore, and update rollback checks, and it is the sign-off document for the deployment.
 
 ## Releasing
 
@@ -269,7 +275,8 @@ Releases are automatic. Push to `main` and `release.yml` bumps the version in `.
 
 | Symptom | Meaning and fix |
 |---------|-----------------|
-| Login screen says backend not reachable | The sidecar did not start. Check `PASADA_CRASH_LOG.txt` beside the backend. Restart the app. |
+| Login screen says backend not reachable | The sidecar did not start. Check `PASADA_CRASH_LOG.txt` in the per-user data folder (`~/.local/share/PASADA` on Linux, `%LOCALAPPDATA%\LGU\PASADA` on Windows). Restart the app. |
+| Login says "You were signed out automatically" | The saved session was rejected (HTTP 401) by the request named in the notice, at the time shown. Sign in again. If it repeats immediately, copy that method, path, and time into the bug report: it names the endpoint whose token was refused. The notice stores no token and is cleared by the next successful sign-in or a manual sign-out. |
 | "Connected computers" stays at 0 | The machines are not on the same subnet, or the router blocks UDP broadcast. Check both computers' Connections tabs show the same network. Some routers also block computer-to-computer traffic on Wi-Fi (guest networks, "client isolation", or a mesh guest SSID) even when both show the same network name: use the office LAN, or turn client isolation off. |
 | One computer syncs with everyone, one laptop syncs with no one | That laptop used to advertise the wrong network card (VPN or Docker adapter). Since 0.82.14 peers register the address the packet really came from, so restart both apps first. If it still fails, run Test computers now on both and compare the key fingerprints. |
 | Two machines synced once, then stopped | Restart both PASADA apps. Discovery repeats every 10 seconds while running. |
@@ -278,6 +285,7 @@ Releases are automatic. Push to `main` and `release.yml` bumps the version in `.
 | A save fails with a network/CORS error in dev | The dev frontend must point at a scratch backend, not the office one. See the dev-data note above. A backend 500 also surfaces as a browser CORS error; check the backend log first. |
 | Export or certificate does not open | On Windows builds, confirm Microsoft Word is installed; the PDF path depends on it. |
 | Update check says it cannot reach the page | Updates need internet only for the check and the download. Press Check again when connected, or install from the official GitHub page. |
+| Backup banner keeps coming back | That is deliberate when this computer has no backup: dismissing it snoozes the warning for 7 days, then it returns. Make one backup in Settings, then Backup, and Download backup now. A successful backup clears the dismissal. |
 
 ## Project layout and documentation index
 
@@ -302,8 +310,13 @@ pasada/
     ├── TESTING_AUDIT.md            Test inventory, results, and coverage gaps
     ├── THREAT_MODEL.md             Threats, mitigations, accepted risks
     ├── ISO25010_COMPLIANCE.md      Quality-characteristic compliance mapping
+    ├── SECURITY_PENTEST.md         Local security verification and findings
+    ├── CERTIFICATION_READINESS.md  What is ready for an audit and what is not
+    ├── ML_MODEL_CARD.md            Route fullness model card
     ├── ALGORITHM_EVALUATION.md     ML clustering evaluation
-    └── TESTING_ON_LINUX.md         Linux development and test notes
+    ├── TESTING_ON_LINUX.md         Linux development and test notes
+    ├── WINDOWS_UAT.md              Windows acceptance/UAT script and ISO 25010 release view
+    └── UPDATER_GO_LIVE.md          Update pipeline, release manifest, and go-live runbook
 ```
 
 ## Support

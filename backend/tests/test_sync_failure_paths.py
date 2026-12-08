@@ -41,6 +41,12 @@ class FakeResponse:
         return self._payload
 
 
+def encrypted_response(payload, headers=None, status=200):
+    """A peer answer shaped exactly like the real encrypted pull response."""
+    nonce = (headers or {}).get("X-Cluster-Nonce", "")
+    return FakeResponse(sync_engine.encrypt_sync_payload(payload, nonce), status)
+
+
 @pytest.fixture
 def memory_office(monkeypatch):
     """One cycle of the real pull loop against its own in-memory database,
@@ -92,7 +98,7 @@ def test_watermark_looks_back_by_skew_guard(memory_office, monkeypatch):
 
     def fake_get(url, headers=None, timeout=None):
         captured["since"] = url.split("since=")[1]
-        return FakeResponse({"records": [], "users": []})
+        return encrypted_response({"records": [], "users": []}, headers)
 
     monkeypatch.setattr(sync_engine.requests, "get", fake_get)
     run_one_pass(monkeypatch)
@@ -115,7 +121,8 @@ def test_one_poisoned_record_does_not_kill_the_peer_pull(memory_office, monkeypa
                "sbn_no": "090-2026-003", "updated_at": datetime.now(PHT).isoformat()}
 
     def fake_get(url, headers=None, timeout=None):
-        return FakeResponse({"records": [poisoned, healthy], "users": []})
+        return encrypted_response(
+            {"records": [poisoned, healthy], "users": []}, headers)
 
     monkeypatch.setattr(sync_engine.requests, "get", fake_get)
     run_one_pass(monkeypatch)
@@ -181,7 +188,7 @@ def test_success_resets_the_failure_counter(memory_office, monkeypatch):
     def flaky_peer(url, headers=None, timeout=None):
         if state["fail"]:
             raise ConnectionError("dropped frame")
-        return FakeResponse({"records": [], "users": []})
+        return encrypted_response({"records": [], "users": []}, headers)
 
     monkeypatch.setattr(sync_engine.requests, "get", flaky_peer)
     run_one_pass(monkeypatch, passes=1)
@@ -228,7 +235,7 @@ def test_same_sbn_from_peer_fuses_instead_of_duplicating(memory_office, monkeypa
     }
 
     def fake_get(url, headers=None, timeout=None):
-        return FakeResponse(peer_payload)
+        return encrypted_response(peer_payload, headers)
 
     monkeypatch.setattr(sync_engine.requests, "get", fake_get)
     run_one_pass(monkeypatch)

@@ -9,16 +9,49 @@ export const getToken = () => {
   return null;
 }
 
-export const clearAuthAndRedirect = () => {
+// Session-end diagnostic: when a saved session is rejected, keep just enough
+// to explain it on the login screen. No token, no query string, no response
+// body is stored.
+export const SESSION_END_KEY = "pasada_session_end";
+
+export type SessionEnd = { path: string; method: string; at: string };
+
+function requestPath(endpoint: string): string {
+  try {
+    return new URL(endpoint, API_URL).pathname;
+  } catch {
+    return endpoint.split("?")[0];
+  }
+}
+
+export const clearAuthAndRedirect = (sessionEnd?: { endpoint: string; method: string }) => {
   if (typeof window !== "undefined") {
-    localStorage.removeItem("token");
-    localStorage.removeItem("pasada_token");
-    localStorage.removeItem("full_name");
-    localStorage.removeItem("pasada_full_name");
-    localStorage.removeItem("pasada_username");
-    localStorage.removeItem("role");
-    localStorage.removeItem("pasada_role");
-    sessionStorage.removeItem("pasada_pin_unlocked");
+    if (sessionEnd) {
+      try {
+        const record: SessionEnd = {
+          path: requestPath(sessionEnd.endpoint),
+          method: sessionEnd.method.toUpperCase(),
+          at: new Date().toISOString(),
+        };
+        localStorage.setItem(SESSION_END_KEY, JSON.stringify(record));
+      } catch {
+        /* storage blocked: the sign-out still works, it just has no note */
+      }
+    }
+    // Storage can be blocked by the browser or a locked-down profile. A
+    // failed removal must not stop the redirect to the login screen.
+    for (const key of [
+      "token",
+      "pasada_token",
+      "full_name",
+      "pasada_full_name",
+      "pasada_username",
+      "role",
+      "pasada_role",
+    ]) {
+      try { localStorage.removeItem(key); } catch { /* storage blocked */ }
+    }
+    try { sessionStorage.removeItem("pasada_pin_unlocked"); } catch { /* storage blocked */ }
     // The app shell owns navigation (router.replace) and listens for this
     // event, so a page beaten by a 401 is sent to the login screen without
     // a full reload.
@@ -54,7 +87,12 @@ export const fetchWithAuth = async (endpoint: string, options: RequestInit = {})
    });
 
   if (response.status === 401) {
-    clearAuthAndRedirect();
+    // Only an authenticated request can explain an unexpected sign-out.
+    if (token) {
+      clearAuthAndRedirect({ endpoint: baseUrl, method: options.method || "GET" });
+    } else {
+      clearAuthAndRedirect();
+    }
     throw new Error("Session expired. Please log in again.");
   }
 

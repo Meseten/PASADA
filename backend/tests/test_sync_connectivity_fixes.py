@@ -453,7 +453,8 @@ def test_pull_success_is_logged_per_peer(monkeypatch):
     monkeypatch.setattr(se, "force_log", lambda msg: lines.append(msg))
 
     def fake_get(url, headers=None, timeout=None):
-        return _FakeOk({"records": [], "users": []})
+        nonce = (headers or {}).get("X-Cluster-Nonce", "")
+        return _FakeOk(se.encrypt_sync_payload({"records": [], "users": []}, nonce))
 
     _drive_sync_cycles(monkeypatch, fake_get)
     assert any("pull from 192.168.7.7" in ln and "OK" in ln for ln in lines), lines
@@ -516,7 +517,8 @@ def test_pull_payload_includes_record_stamped_at_the_watermark():
             },
         )
         assert res.status_code == 200, res.text
-        sbns = [r.get("sbn_no") for r in res.json().get("records", [])]
+        pulled = se.decrypt_sync_payload(res.json(), nonce)
+        sbns = [r.get("sbn_no") for r in pulled.get("records", [])]
         assert marker in sbns, f"watermark-tie row was dropped: {sbns[-3:]}"
     finally:
         try:

@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "PASADA",
-  "version": "0.82.14",
+  "version": "0.82.16",
   "identifier": "com.pasada.desktop",
   "build": {
     "frontendDist": "../out",

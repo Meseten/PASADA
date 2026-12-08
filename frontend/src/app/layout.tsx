@@ -167,6 +167,34 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   const isLocked = sessionToken !== "" && savedPin !== "" && !pinUnlocked
   const showAdminSetup = adminSetupNeeded && sessionToken !== "" && userRole !== "Admin"
 
+  // IDLE LOCK: an unattended signed-in window is the easiest way into the
+  // registry. Five minutes without keyboard, mouse, touch, or scroll locks
+  // the PIN overlay when a PIN is saved, and signs the session out when one
+  // is not. The timer is local; it does not change the server session, so an
+  // unlock keeps the current work open.
+  useEffect(() => {
+    if (isAuthPage || !sessionToken || isLocked) return
+    const AUTO_LOCK_MS = 5 * 60 * 1000
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const arm = () => {
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(() => {
+        if (savedPin) {
+          setPinUnlocked(false)
+        } else {
+          clearAuthAndRedirect()
+        }
+      }, AUTO_LOCK_MS)
+    }
+    const events = ["mousedown", "mousemove", "keydown", "touchstart", "scroll", "wheel"] as const
+    events.forEach((name) => window.addEventListener(name, arm, { passive: true }))
+    arm()
+    return () => {
+      if (timer) clearTimeout(timer)
+      events.forEach((name) => window.removeEventListener(name, arm))
+    }
+  }, [isAuthPage, sessionToken, savedPin, isLocked, setPinUnlocked])
+
   // Set once the account name is known: the LAN broadcast name IS the
   // account name, so other computers show WHO uses this machine, not a
   // PC label. Cleared on logout alongside the session.
@@ -344,6 +372,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     // Forget the name sync too: the next account that signs in re-announces
     // its own name, and until then the machine keeps its last label.
     setNameSyncedForUser(null)
+    // A deliberate sign-out is not an unexpected 401, so drop any old note.
+    try { localStorage.removeItem("pasada_session_end") } catch {}
     clearAuthAndRedirect();
   }
 

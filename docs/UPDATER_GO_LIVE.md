@@ -3,7 +3,7 @@
 *Re-verified December 6, 2026: the repository is **public** (`https://github.com/Meseten/PASADA`
 answers 200), and the updater manifest is reachable at
 `https://github.com/Meseten/PASADA/releases/latest/download/latest.json`
-(302 to the asset, then 200). The newest published release is **v0.82.15** and
+(302 to the asset, then 200). The newest published release is **v0.82.16** and
 its manifest still carries **only** `windows-x86_64`.*
 
 This document records what the update pipeline is, what is verified, and what
@@ -33,9 +33,13 @@ still has to happen before a Linux office machine can update itself.
   to write it.
 - The app side is complete: `check_for_app_update` (version probe only, never
   downloads), `prepare_app_update` (background download plus signature
-  verification, cached for install), and `install_app_update` (kill sidecar,
-  install, restart) in `frontend/src-tauri/src/lib.rs`, driven by the Settings
-  ▸ App Updates card (`src/app/settings/UpdateCard.tsx`).
+  verification, cached for install), and `install_app_update` in
+  `frontend/src-tauri/src/lib.rs`, driven by the Settings ▸ App Updates card
+  (`src/app/settings/UpdateCard.tsx`). `install_app_update` stops the bundled
+  engine and waits for it to exit before running the installer: on Windows the
+  updater launches the installer and then exits the app itself, so the normal
+  shutdown handler never runs, and the running `backend\pasada-backend.exe`
+  would otherwise keep the files the installer needs to replace.
 - Four version fields must agree: `tauri.conf.json`, `Cargo.toml`,
   `APP_VERSION` on the settings page, and `.github/version.txt`.
   `npm run check:versions` fails when they do not, and CI runs it before
@@ -43,16 +47,16 @@ still has to happen before a Linux office machine can update itself.
 
 ## The one remaining gap: no Linux package in the newest release
 
-The v0.82.15 release was published by the previous workflow, which built
+The v0.82.16 release was published by the previous workflow, which built
 Windows only. Its `latest.json` therefore has a single `platforms` key:
 
 ```json
-{ "platforms": { "windows-x86_64": { "signature": "...", "url": ".../PASADA_0.82.15_x64-setup.exe" } } }
+{ "platforms": { "windows-x86_64": { "signature": "...", "url": ".../PASADA_0.82.16_x64-setup.exe" } } }
 ```
 
 Consequences, both correct behaviour rather than bugs:
 
-- **Windows installs** at 0.82.14 or older find 0.82.15 and update normally.
+- **Windows installs** at 0.82.14 or older find 0.82.16 and update normally.
 - **Linux installs** at 0.82.14 load the manifest, find no `linux-x86_64`
   entry, and the card says a package has not been published for this operating
   system. Nothing is downloaded or changed.

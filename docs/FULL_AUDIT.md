@@ -5,7 +5,9 @@
 dependencies, tests, docs, and the Linux run experience.
 **Figures refreshed:** November 21, 2026. Route, test, line, and version counts were
 updated to the values in `CURRENT_STATE.md`. The findings, their reasoning, and the
-audit date are unchanged.
+audit date are unchanged. **Superseded for current counts and release status by
+`../AUDIT.md` section 15 and `CURRENT_STATE.md` (0.82.16, December 8, 2026); the
+0.82.14 and 233-test figures below are the historical snapshot.**
 
 **Method:** every claim below was verified against the running code on the audit date —
 endpoint counts grepped out of `backend/main.py`, suites re-run, dependency trees
@@ -410,7 +412,7 @@ protection badly. It now states the true inventory — 14 hard-gated Admin endpo
   places where the suites now hold 231.
 
 ### Accepted-by-design (no action — recorded in THREAT_MODEL)
-- No TLS on the LAN · single-machine password recovery · no password rotation ·
+- No TLS on the LAN (closed in 0.82.16 by the AES-256-GCM sync envelope and loopback-only API, see `../AUDIT.md` section 15) · single-machine password recovery · no password rotation ·
   browser-local token storage. All deliberate for an air-gapped office, all
   documented with their failure modes.
 

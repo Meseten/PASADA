@@ -4,8 +4,8 @@ name: Release PASADA
 #
 #   git push origin main    # that's all — every push to main becomes a release
 #
-# The version lives in .github/version.txt (source of truth, currently 0.82.14).
-# A push of main releases PATCH+1 (0.82.14 → 0.82.15); a pushed tag v* releases that tag verbatim.
+# The version lives in .github/version.txt (source of truth, currently 0.82.16).
+# A push of main releases PATCH+1 (0.82.16 -> 0.82.17); a pushed tag v* releases that tag verbatim.
 #
 # Shape of a release:
 #   verify        the same lint/typecheck/tests a developer runs locally
@@ -214,6 +214,51 @@ jobs:
           # message "failed to run ...\candle.exe" with the real CNDL error
           # swallowed (cost the v0.82.10 release build its full diagnosis).
           npm run tauri build -- --verbose
+
+      - name: Packaged install smoke (non-blocking)
+        # Proves the NSIS install actually ships a runnable app and that the
+        # bundled sidecar answers /health on Windows. Non-blocking so a runner
+        # quirk cannot hold up a release; read this step's log after each tag.
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem frontend/src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'No NSIS setup.exe was produced' }
+          Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait
+          $installDir = Join-Path $env:LOCALAPPDATA 'PASADA'
+          $appExe = Join-Path $installDir 'PASADA.exe'
+          if (-not (Test-Path $appExe)) {
+            # The NSIS product directory name can change between Tauri versions;
+            # fall back to finding the executable under the per-user profile.
+            $found = Get-ChildItem $env:LOCALAPPDATA -Filter 'PASADA.exe' -Recurse -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($found) {
+              $appExe = $found.FullName
+              $installDir = $found.DirectoryName
+            } else {
+              throw 'Installed app was not found under LOCALAPPDATA'
+            }
+          }
+          $app = Start-Process -FilePath $appExe -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(150)
+            $healthy = $false
+            while ((Get-Date) -lt $deadline) {
+              try {
+                $health = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 'http://127.0.0.1:43888/health'
+                if ($health.StatusCode -eq 200) { $healthy = $true; break }
+              } catch { }
+              Start-Sleep -Seconds 2
+            }
+            if (-not $healthy) { throw 'Installed app never answered /health' }
+            if (-not (Get-Process -Id $app.Id -ErrorAction SilentlyContinue)) { throw 'Installed app exited during boot' }
+            Write-Host 'Installed app booted and its bundled backend answered /health.'
+          } finally {
+            Get-Process -Name 'pasada-backend' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+            $uninstaller = Join-Path $installDir 'uninstall.exe'
+            if (Test-Path $uninstaller) { Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait }
+          }
 
       - name: Collect signed installers
         shell: bash

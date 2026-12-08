@@ -30,5 +30,5 @@ platformdirs
 pypdf>=6.18.1
 psutil
 numpy<2
-pyinstaller
+pyinstaller==6.20.0
 pywin32; sys_platform == "win32"

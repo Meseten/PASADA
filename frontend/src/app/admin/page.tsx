@@ -269,7 +269,7 @@ export default function AdminConsole() {
       const res = await fetchWithAuth(`${API_URL}/admin/templates/${key}`, { method: "POST", body: form });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        showToast(data.warning ? `Uploaded, but: ${data.warning}` : `${data.template} uploaded.`, data.warning ? "error" : "success");
+        showToast(`${data.template} uploaded and checked.`, "success");
         const list = await fetchWithAuth(`${API_URL}/admin/templates`);
         if (list.ok) setTemplates(await list.json());
       } else {

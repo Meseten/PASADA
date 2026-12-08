@@ -1,0 +1,119 @@
+# PASADA Certification Readiness
+
+**Date:** December 8, 2026
+**Version:** 0.82.16 working tree
+**Status:** not certified. This document records what is ready for an audit and
+what still requires evidence from outside this Linux development machine.
+
+---
+
+## 1. What ISO/IEC 25010 is and is not
+
+ISO/IEC 25010 defines a product quality model. It names characteristics such as
+functional suitability, performance efficiency, compatibility, usability,
+reliability, security, maintainability, and portability. It is not a pass or
+fail certificate that a project can issue to itself.
+
+A claim that PASADA is "ISO/IEC 25010 certified" is only truthful when an
+accredited certification body has audited the product and the organization
+against the applicable standard and issued a certificate. No such audit has
+happened. The repository contains an internal mapping, not a certificate.
+
+What can be said truthfully today:
+
+- The internal quality mapping is complete and current.
+- The Linux verification gate is green except for two load-sensitive timing
+  budgets.
+- A local security penetration test passed all 50 checks after the findings
+  were fixed.
+- The Windows acceptance script is prepared but has not been executed.
+- No independent penetration test, code audit, or certification audit exists.
+
+---
+
+## 2. Evidence available to an auditor
+
+| Area | Evidence | Current state |
+| :--- | :--- | :--- |
+| Requirements and behavior | `AUDIT.md`, `CURRENT_STATE.md`, `docs/TESTING_AUDIT.md`, `docs/ISO25010_COMPLIANCE.md` | Available |
+| Functional tests | Backend pytest suite, 247 collected tests | 246 passed, 1 timing test failed on the loaded host |
+| Frontend tests | Vitest, 51 tests in 12 files | 51 passed |
+| Browser flows | Playwright chromium, 13 tests | 13 passed on December 7, 2026 |
+| Security test | `docs/SECURITY_PENTEST.md`, `backend/tests/live_security_pentest.py` | 52 of 52 checks passed, including encrypted sync payload and loopback-only API |
+| ML behavior | `docs/ML_MODEL_CARD.md`, `backend/tests/test_ml_engine.py` | 15 tests passed |
+| Backup and restore | `docs/TESTING_AUDIT.md`, `backend/tests/test_backup_restore.py` | Covered by the backend suite |
+| Migration | `backend/tests/test_migration.py` | Covered by the backend suite |
+| Packaging | Tauri release build and AppImage boot | Linux 0.82.16 AppImage built after a sidecar rebuild; embedded `pasada-backend` hash matches `frontend/src-tauri/backend/`, `/health` and the 1280x720 window verified, `/docs` returns 404 |
+| Windows acceptance | `docs/WINDOWS_UAT.md` | Prepared, not executed |
+| Version control | Four version fields agree at 0.82.16 | Checked by `npm run check:versions` |
+| Static analysis | ESLint and TypeScript | Exit 0 with no suppressions |
+
+The one backend timing failure is a real observation, not a hidden pass:
+
+- `test_concurrent_write_throughput` measured 0.464 seconds per write against a
+  0.300 second budget.
+- `test_global_stats_at_50k_scale` passed on the final run. It had measured
+  20.25 seconds cold against a 15 second budget in the prior run while the same
+  desktop was under heavy load.
+
+Earlier runs on this host recorded 0.470 to 0.464 seconds for the write budget.
+The assertions were not weakened. An auditor should see the write miss as
+evidence that the deployment hardware must be benchmarked, not as a functional
+failure of the registry.
+
+---
+
+## 3. Readiness by ISO/IEC 25010 characteristic
+
+| Characteristic | Internal evidence | Remaining gap before an audit claim |
+| :--- | :--- | :--- |
+| Functional suitability | Backend and frontend suites, live click-through, migration tests | Windows acceptance run, independent traceability review |
+| Performance efficiency | Timing tests, 50k scale test, cache design | Benchmarks on the actual office PCs, first-load measurement |
+| Compatibility | Tauri packaging, WebView2 assumptions, Word COM design | Windows 10 and 11 execution, scaling checks, Word installed and missing |
+| Usability | Keyboard and screen-reader design, 44px controls, plain-language errors | NVDA run and office staff walkthrough on Windows |
+| Reliability | Backup, restore, WAL snapshot, daily integrity check, update rollback | Windows install, update replacement, kill and restart test |
+| Security | Local pentest, role tests, signed sync, loopback auth, headers, token revocation | Independent penetration test, Windows ACL and SmartScreen evidence, Authenticode |
+| Maintainability | Version lockstep, tests, audit documents, single security gate helpers | External code review, release process record |
+| Portability | Per-user data path, offline operation, Windows installers | Clean install and uninstall on Windows |
+
+---
+
+## 4. Items that block a certification claim
+
+1. **Windows acceptance has not run.** `docs/WINDOWS_UAT.md` has 41 P1 and 7 P2
+   cases. None are signed off on Windows.
+2. **No independent security assessment.** The internal test is thorough for
+   its scope but was written by the same team.
+3. **Installers are not Authenticode-signed.** SmartScreen will warn. An
+   auditor will ask for a signed release chain.
+4. **No quality management system records.** Certification bodies expect
+   controlled documents, review records, and corrective action logs, not only a
+   repository.
+5. **Performance budgets are not met on this host.** They must pass or be
+   formally accepted with hardware evidence.
+6. **CI is not green on the remote.** The local version stamps are uncommitted.
+   A push will also trigger the next automatic release.
+7. **No formal requirements baseline signed by the customer.** The office must
+   accept the scope and the acceptance cases.
+
+---
+
+## 5. Path to a real certificate
+
+1. Freeze the release candidate and record its artifact hash.
+2. Execute `docs/WINDOWS_UAT.md` on the office hardware and attach evidence for
+   every failed or ambiguous case.
+3. Run the performance tests on the office reference PC and record the result.
+4. Obtain an independent penetration test and remediate or formally accept its
+   findings.
+5. Sign the installers and publish the signature chain.
+6. Put the documents, test records, and acceptance sign-off under version
+   control as a release dossier.
+7. Engage an accredited certification body for the applicable standard and
+   scope. The body decides whether a certificate is issued.
+
+Until steps 1 to 7 are complete, the truthful status is:
+
+> PASADA 0.82.16 is an internally hardened release candidate with a completed
+> local security verification. It is not certified, and no Windows deployment
+> pass is claimed.

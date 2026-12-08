@@ -22,6 +22,15 @@
   DetailPrint "Allowing PASADA in Windows Firewall (computers must reach each other)..."
   nsExec::Exec 'netsh advfirewall firewall delete-rule name="PASADA backend sync"'
   nsExec::Exec 'netsh advfirewall firewall delete-rule name="PASADA backend sync (UDP)"'
-  nsExec::Exec 'netsh advfirewall firewall add rule name="PASADA backend sync" description="PASADA record sharing between office computers" dir=in action=allow program="$INSTDIR\backend\pasada-backend.exe" enable=yes profile=any'
+  ; Port-scoped, not program-wide: the backend only needs TCP 43888 for
+  ; record pulls and UDP 54321 for discovery. A program-only rule would open
+  ; every port that executable ever listens on.
+  nsExec::Exec 'netsh advfirewall firewall add rule name="PASADA backend sync" description="PASADA record sharing between office computers" dir=in action=allow program="$INSTDIR\backend\pasada-backend.exe" protocol=TCP localport=43888 enable=yes profile=any'
   nsExec::Exec 'netsh advfirewall firewall add rule name="PASADA backend sync (UDP)" description="PASADA discovery broadcasts" dir=in action=allow protocol=UDP localport=54321 enable=yes profile=any'
+!macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  ; Do not leave inbound holes behind after PASADA is removed.
+  nsExec::Exec 'netsh advfirewall firewall delete-rule name="PASADA backend sync"'
+  nsExec::Exec 'netsh advfirewall firewall delete-rule name="PASADA backend sync (UDP)"'
 !macroend

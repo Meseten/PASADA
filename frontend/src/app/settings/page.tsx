@@ -58,7 +58,7 @@ interface RecoveryConfig {
 
 // Must match the version in src-tauri/tauri.conf.json; the updater compares
 // against it to decide whether a new release exists.
-const APP_VERSION = "0.82.14";  // stamped by .github/workflows/release.yml on every push
+const APP_VERSION = "0.82.16";  // stamped by .github/workflows/release.yml on every push
 
 interface Toast {
   id: number;
@@ -470,15 +470,25 @@ export default function Settings() {
         return;
       }
       const blob = await res.blob();
+      const encrypted = Boolean(backupEnc?.configured);
+      const extension = encrypted ? (backupEnc?.extension || ".psdb") : ".zip";
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `PASADA_BACKUP_${new Date().toISOString().slice(0, 10)}${backupEnc?.extension || ".psdb"}`;
+      a.download = `PASADA_BACKUP_${new Date().toISOString().slice(0, 10)}${extension}`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       setTimeout(() => window.URL.revokeObjectURL(url), 2000);
-      showToast("Encrypted backup downloaded. Copy it to a USB drive and keep it outside the office.", "success");
+      // The download just created the newest archive, so refresh the health
+      // card instead of leaving the previous age on screen.
+      loadBackupStatus();
+      showToast(
+        encrypted
+          ? "Encrypted backup downloaded. Copy it to a USB drive and keep it outside the office."
+          : "Backup downloaded as a plain ZIP. Keep it on a USB drive outside the office, and set a backup password to encrypt future copies.",
+        "success",
+      );
     } catch {
       showToast("Network error while downloading the backup.", "error");
     }

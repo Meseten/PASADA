@@ -9,6 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from passlib.context import CryptContext
 
 import main
+import sync_engine
 from main import app, get_db
 from database import AuditLog, Base, User
 
@@ -176,8 +177,9 @@ def test_password_hash_survives_sync_roundtrip(client):
         "x-cluster-signature": "",
     }
     with patch("main._verify_pull_signature", return_value=True):
-        body = main.sync_pull(since="2000-01-01T00:00:00", request=request,
-                              db=TestingSessionLocal())
+        envelope = main.sync_pull(since="2000-01-01T00:00:00", request=request,
+                                  db=TestingSessionLocal())
+    body = sync_engine.decrypt_sync_payload(envelope, "test-nonce-roaming")
     matched = [u for u in body["users"] if u["username"] == "ROAMING CLERK"]
     assert matched, "synced payload must include the account"
     assert matched[0]["password_hash"] == real_hash, "bcrypt hash must roam with the account"
@@ -229,8 +231,9 @@ def test_admin_can_deactivate_and_reactivate_clerk(client):
         "x-cluster-signature": "",
     }
     with patch("main._verify_pull_signature", return_value=True):
-        body = main.sync_pull(since="2000-01-01T00:00:00", request=request,
-                              db=TestingSessionLocal())
+        envelope = main.sync_pull(since="2000-01-01T00:00:00", request=request,
+                                  db=TestingSessionLocal())
+    body = sync_engine.decrypt_sync_payload(envelope, "test-nonce-deact")
     roam = [u for u in body["users"] if u["username"] == "DEACT ME"][0]
     assert roam["is_deactivated"] is True
 
@@ -958,3 +961,50 @@ def test_clerk_can_still_create_records(viewer_client):
         "address": "Test Address", "sbn_no": "", "motor_no": "M-2", "chassis_no": "C-2",
     })
     assert res.status_code == 200, res.text
+
+
+def test_password_change_revokes_every_old_token(client):
+    # SECURITY: a session token is tied to the password hash it was issued
+    # with. Before, a stolen 30-day token kept working after a password reset.
+    # Earlier module tests exercise role merges, so restore the known bootstrap
+    # Admin first instead of depending on their leftovers.
+    # Use whichever session the app is actually wired to right now. Another
+    # module's fixture may have left a different dependency override in place.
+    session_source = app.dependency_overrides.get(get_db, override_get_db)
+    db = next(session_source())
+    boss = db.query(User).filter(User.username == "REVOKE ADMIN").first()
+    if boss is None:
+        boss = User(first_name="REVOKE", last_name="ADMIN",
+                    username="REVOKE ADMIN", role="Admin",
+                    password_hash=pwd_context.hash("password123"))
+        db.add(boss)
+    boss.role = "Admin"
+    boss.is_deactivated = False
+    boss.password_hash = pwd_context.hash("password123")
+    db.commit()
+    boss_hash = boss.password_hash
+    db.close()
+
+    # Mint the token directly so this test does not depend on which password
+    # or database an earlier module fixture left in place.
+    admin = {"Authorization": "Bearer " + main.create_access_token({
+        "sub": "REVOKE ADMIN",
+        "pwd": main._password_token_tag(boss_hash),
+    })}
+    res = client.post("/users", headers=admin, json={
+        "first_name": "REVOKE", "last_name": "ME", "username": "REVOKE ME",
+        "password": "oldpass123", "role": "Clerk",
+    })
+    assert res.status_code == 200, res.text
+    old_headers = _token(client, "REVOKE ME", "oldpass123")
+
+    res = client.put("/users/password", headers=old_headers,
+                     json={"new_password": "newpass12345"})
+    assert res.status_code == 200, res.text
+
+    stale = client.get("/franchise/route/BATODA", headers=old_headers)
+    assert stale.status_code == 401
+    assert "password changed" in stale.json()["detail"].lower()
+
+    fresh_headers = _token(client, "REVOKE ME", "newpass12345")
+    assert client.get("/franchise/route/BATODA", headers=fresh_headers).status_code == 200

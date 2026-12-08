@@ -16,6 +16,7 @@ vi.mock("@/lib/api", () => ({
 }))
 
 import Dashboard from "./page"
+import { BACKUP_SNOOZE_MS, createBackupDismissal } from "@/lib/backup-reminder"
 
 const ok = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body })
 
@@ -65,6 +66,53 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   localStorage.clear()
+})
+
+describe("Dashboard backup reminder", () => {
+  const DASH_KEY = "pasada_backup_banner_dismissed"
+
+  it("hides a recently snoozed no-backup warning", async () => {
+    localStorage.setItem(DASH_KEY, createBackupDismissal("none", Date.now()))
+    fetchWithAuthMock.mockImplementation(async (url: string) => {
+      if (url.includes("/backup/status")) return ok({ age_hours: null, latest_file: null, stale: true })
+      if (url.includes("/stats/global")) return ok(STATS)
+      return ok({})
+    })
+
+    render(<Dashboard />)
+    await waitFor(() =>
+      expect(fetchWithAuthMock.mock.calls.some(([url]) => String(url).includes("/backup/status"))).toBe(true),
+    )
+    await new Promise(resolve => setTimeout(resolve, 50))
+
+    expect(screen.queryByText("This computer has no registry backup yet")).toBeNull()
+  })
+
+  it("shows the no-backup warning again once the snooze has expired", async () => {
+    localStorage.setItem(DASH_KEY, createBackupDismissal("none", Date.now() - BACKUP_SNOOZE_MS - 1000))
+    fetchWithAuthMock.mockImplementation(async (url: string) => {
+      if (url.includes("/backup/status")) return ok({ age_hours: null, latest_file: null, stale: true })
+      if (url.includes("/stats/global")) return ok(STATS)
+      return ok({})
+    })
+
+    render(<Dashboard />)
+    expect(await screen.findByText("This computer has no registry backup yet", {}, { timeout: 5000 })).toBeTruthy()
+  })
+
+  it("clears a stored dismissal after a successful backup", async () => {
+    localStorage.setItem(DASH_KEY, createBackupDismissal("none", Date.now()))
+    fetchWithAuthMock.mockImplementation(async (url: string) => {
+      if (url.includes("/backup/status")) {
+        return ok({ age_hours: 1, latest_file: "pasada_backup_2026-12-07.zip", stale: false })
+      }
+      if (url.includes("/stats/global")) return ok(STATS)
+      return ok({})
+    })
+
+    render(<Dashboard />)
+    await waitFor(() => expect(localStorage.getItem(DASH_KEY)).toBe(""), { timeout: 5000 })
+  })
 })
 
 describe("Dashboard estimate — failure handling", () => {

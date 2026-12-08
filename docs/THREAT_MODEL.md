@@ -4,27 +4,32 @@
 
 PASADA is a municipal tricycle franchise registry built for a constrained
 deployment: a rural municipal government office with two Windows workstations
-on a closed LAN and no central IT. This document states the environmental
-assumptions, the threat vectors considered, the defenses in place, and the
-risks consciously accepted. It is the reference for anyone auditing the
-security posture; `docs/ISO25010_COMPLIANCE.md` maps the same evidence to the
-ISO/IEC 25010 quality model.
+behind an ordinary router and no central IT. This document states the
+environmental assumptions, the threat vectors considered, the defenses in
+place, and the endpoint risks that remain. It is the reference for anyone
+auditing the security posture; `docs/ISO25010_COMPLIANCE.md` maps the same
+evidence to the ISO/IEC 25010 quality model. No switch, managed network, or
+trusted wire is assumed.
 
 ## 2. Deployment environment assumptions
 
 The security posture relies on these realities:
 
-1. **Closed LAN, no internet egress.** The workstations share a router that
-   does not reach the internet. The only machines on the segment are LGU
+1. **Office LAN behind an ordinary router.** The workstations share a router,
+   wired or Wi-Fi, with no switch or network administrator required. Internet
+   egress is not assumed either way: sync confidentiality no longer depends on
+   the wire being private. The only machines expected on the segment are LGU
    property.
 2. **Two trust tiers inside the app.** Clerks do everyday record work; the
    Admin account owns accounts, templates, database import/restore, and the
    approval queue. Heavy actions (route delete/rename, batch restore) are
    two-key: a clerk files a ticket, the Admin approves before anything
    changes. Verified by `test_admin_console.py`.
-3. **Physical security over logical security.** Locked office, locked
-   workstations, Windows accounts. The app deliberately does not duplicate
-   those controls.
+3. **Physical security plus an idle lock.** Locked office, Windows accounts,
+   and the OS lock screen remain the outer control. The app adds a five-minute
+   idle lock: the PIN overlay appears when a PIN is saved, otherwise the
+   session signs out. Immediate access before that timeout still needs the OS
+   lock screen.
 4. **One updater source.** Installers come only from the official GitHub
    Releases page and only after a minisign signature check against the public
    key embedded in the app.
@@ -54,20 +59,30 @@ The security posture relies on these realities:
 ### Threat 1: Unauthorized network access and data exfiltration
 
 **Vector.** A malicious actor on the LAN hits the backend API to scrape
-franchise data.
+franchise data, or passively captures sync traffic behind a router or Wi-Fi
+access point.
 
-**Mitigation.** The API binds to all interfaces so peer sync works without a
-central administrator, but the only LAN-reachable data surface is the sync
-pull endpoint: sign-in, first-run registration, the login hint, and the two
-recovery calls are answered only to the app window on this computer
-(loopback), so the LAN cannot guess passwords, probe which accounts exist,
-or claim the first-run account. Every pull must carry a fresh HMAC signature over the
-addressed host, a timestamp, and a one-time nonce, made with the shared
-cluster secret that never crosses the network. Stale signatures, reused
-nonces, and signatures over wrong addresses all fail closed. CORS is a strict
-allowlist, so a website open in a workstation browser cannot read the local
-API. (The original `allow_origins=["*"]` posture was a vulnerability and was
-removed in the September 2026 hardening pass.)
+**Mitigation.** The process binds to all interfaces so peer sync works without
+a central administrator, but middleware answers only `/api/sync/pull` to a
+non-loopback caller. That includes `/health`, sign-in, first-run registration,
+the login hint, recovery, every bearer-token route, admin routes, and file
+downloads. A stolen bearer token cannot be used from another computer. Every
+pull carries a fresh HMAC signature over the addressed host, a timestamp, and
+a one-time nonce, made with the shared cluster secret that never crosses the
+network. The response is encrypted with AES-256-GCM under an HKDF-derived key
+from the live cluster secret, with the request nonce as AAD, so a passive tap
+sees ciphertext rather than records or bcrypt hashes. A captured response
+cannot be replayed against a different pull, and a plaintext response is
+refused. Stale signatures, reused nonces, and signatures over wrong addresses
+all fail closed. CORS is a strict allowlist, so a website open in a workstation
+browser cannot read the local API. No switched-LAN assumption is made: the
+same controls apply behind a router, on Wi-Fi, or through a hub.
+
+**Endpoint compromise remains.** A computer already compromised while signed
+in can read its own database and use its cluster secret to pull. Every offline
+peer must verify passwords locally, so this cannot be closed without a central
+authentication server. A lost computer must be decommissioned and the cluster
+key rotated.
 
 ### Threat 2: Accidental cluster cross-talk
 
@@ -177,33 +192,35 @@ deployment:
 - **Password complexity/rotation.** Signup enforces an 8-character minimum;
   nothing more. The recovery-question path resets passwords on a single
   machine.
-- **HTTPS/TLS.** Traffic is plaintext HTTP on the LAN. There is no CA
-  available offline to issue trusted certificates; self-signed pairs would
-  recreate the key-distribution problem the cluster secret already solves
-  more simply. HMAC gives integrity and authenticity on every mutation;
-  confidentiality rides on authentication and the closed network.
+- **HTTPS/TLS.** No public CA is available offline to issue trusted
+  certificates, and a self-signed pair would recreate the key-distribution
+  problem the cluster secret already solves. Instead, transport
+  confidentiality is enforced at the application layer: only
+  `/api/sync/pull` is reachable from the LAN, and its response is an
+  AES-256-GCM envelope. All other routes are loopback-only. This works the
+  same behind a router, on Wi-Fi, or through a hub, so no switched-LAN
+  assumption is made.
 
-## 6. Accepted risks register (first reviewed September 28, 2026; re-read November 21, 2026)
+## 6. Residual and accepted risks register (reviewed December 8, 2026)
 
-Three residual risks are **accepted by design**, not deferred work. Each
-entry records the exposure, the compensating control, the failure mode, and
-the condition that reopens the decision.
+The transport and network-access risks are closed in code. The entries below
+remain endpoint or physical dependencies, not unencrypted LAN traffic.
 
-### Risk 1: No TLS on the LAN
+### Risk 1: Compromised office computer
 
-- **Exposure.** A device on the office network can read sync traffic between
-  the PASADA machines.
-- **Compensating controls.** Every mutation is individually HMAC-signed and
-  replay-cached; integrity never depends on transport encryption. Records
-  are protected by authentication, not wire secrecy. The LAN is closed LGU
-  property.
-- **Failure mode.** If the LAN gains internet egress or shares a segment with
-  unmanaged devices, passive reading of pull responses becomes possible.
-  Writes stay protected by signature.
-- **Reopen when.** Internet egress, guest Wi-Fi, or any non-LGU device joins
-  the network.
-- **Action now.** None. Do not add self-signed TLS: it recreates the
-  trust-distribution problem without removing the threat.
+- **Exposure.** A computer already compromised while signed in can read its
+  own database and use its cluster secret to pull the account table.
+- **Compensating controls.** Every offline peer must verify passwords locally,
+  so a peer-to-peer design cannot remove this without a central
+  authentication server. Transit is encrypted, the secret and database are
+  owner-only, tokens die on password change, and a lost machine must be
+  decommissioned and the cluster key rotated.
+- **Failure mode.** An attacker with code execution as the signed-in user can
+  read whatever that user can read.
+- **Reopen when.** The office moves to a central authentication server or
+  hardware-backed key storage.
+- **Status.** Not claimed closed. This is endpoint trust, not transport
+  confidentiality.
 
 ### Risk 2: Readable discovery broadcast
 

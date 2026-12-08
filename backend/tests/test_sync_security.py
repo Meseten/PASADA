@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 
 import time
 import platform
+import pytest
 import sync_engine
 from sync_engine import build_discovery_payload, parse_discovery_payload
 from main import _verify_pull_signature, PULL_MAX_AGE_SECONDS
@@ -202,5 +203,24 @@ def test_pull_endpoint_accepts_valid_since():
     db = MagicMock()
     db.query.return_value.filter.return_value.all.return_value = []
     with patch("main._verify_pull_signature", return_value=True):
-        body = main.sync_pull(since="2000-01-01T00:00:00", request=request, db=db)
+        envelope = main.sync_pull(since="2000-01-01T00:00:00", request=request, db=db)
+    body = sync_engine.decrypt_sync_payload(envelope, "valid-since-nonce-1")
     assert "records" in body and "users" in body
+
+
+def test_sync_payload_is_encrypted_and_bound_to_the_request():
+    payload = {
+        "records": [{"sbn_no": "ENCRYPTED-001"}],
+        "users": [{"username": "CLERK", "password_hash": "$2b$12$secret"}],
+        "record_count": 1,
+    }
+    envelope = sync_engine.encrypt_sync_payload(payload, "nonce-one")
+    assert envelope["format"] == sync_engine.SYNC_PAYLOAD_FORMAT
+    assert "password_hash" not in str(envelope)
+    assert sync_engine.decrypt_sync_payload(envelope, "nonce-one") == payload
+    # A captured envelope cannot be replayed against another pull.
+    with pytest.raises(Exception):
+        sync_engine.decrypt_sync_payload(envelope, "nonce-two")
+    # A peer that answers in plaintext is refused, never downgraded.
+    with pytest.raises(ValueError, match="encrypted"):
+        sync_engine.decrypt_sync_payload(payload, "nonce-one")

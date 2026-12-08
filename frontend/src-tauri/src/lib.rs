@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -58,13 +58,69 @@ fn backend_exe_name() -> &'static str {
     }
 }
 
+// The webview supplies a document name, but it must never control the path.
+// A name like `..\\..\\Windows\\System32\\x.pdf`, an absolute path, or a
+// Windows device name (`CON`, `NUL`, `COM1`) could otherwise escape the temp
+// folder or make the file unusable. Keep one base name made of safe ASCII
+// characters, with room for the generated prefix inside MAX_PATH.
+fn safe_pdf_file_name(file_name: &str) -> String {
+    const FALLBACK: &str = "print.pdf";
+    const RESERVED: [&str; 22] = [
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6",
+        "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6",
+        "LPT7", "LPT8", "LPT9",
+    ];
+
+    // Treat both separators as separators even when this is compiled on Unix;
+    // the value can originate from a Windows client either way.
+    let normalized = file_name.replace('\\', "/");
+    let base = Path::new(&normalized)
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or(FALLBACK);
+
+    let mut cleaned: String = base
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric()
+                || matches!(character, '.' | '-' | '_')
+            {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+
+    // Windows silently drops trailing dots and spaces, so trim them here to
+    // keep the name that is written identical to the name that is printed.
+    cleaned = cleaned
+        .trim_matches(|character| matches!(character, '.' | ' ' | '_'))
+        .to_string();
+    if cleaned.is_empty() {
+        cleaned = FALLBACK.to_string();
+    }
+
+    let stem = cleaned
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_uppercase();
+    if RESERVED.contains(&stem.as_str()) {
+        cleaned = format!("print-{cleaned}");
+    }
+
+    let limited: String = cleaned.chars().take(80).collect();
+    if limited.is_empty() { FALLBACK.to_string() } else { limited }
+}
+
 fn unique_temp_pdf_path(file_name: &str) -> PathBuf {
     let temp_dir = std::env::temp_dir();
     let suffix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis())
         .unwrap_or_default();
-    temp_dir.join(format!("pasada-{}-{}", suffix, file_name))
+    temp_dir.join(format!("pasada-{}-{}", suffix, safe_pdf_file_name(file_name)))
 }
 
 #[tauri::command]
@@ -73,6 +129,13 @@ fn print_pdf_fallback(request: PrintPdfRequest) -> Result<String, String> {
     let pdf_bytes = STANDARD
         .decode(request.pdf_base64)
         .map_err(|error| format!("failed to decode PDF payload: {error}"))?;
+
+    // A compromised or buggy webview must not be able to make the desktop
+    // process allocate unbounded memory on the IPC thread.
+    const MAX_PDF_BYTES: usize = 50 * 1024 * 1024;
+    if pdf_bytes.len() > MAX_PDF_BYTES {
+        return Err("The print file is larger than the 50 MB limit.".into());
+    }
 
     let temp_path = unique_temp_pdf_path(&request.file_name);
     fs::write(&temp_path, &pdf_bytes)
@@ -95,8 +158,12 @@ fn print_pdf_fallback(request: PrintPdfRequest) -> Result<String, String> {
         log::info!("executing Windows print fallback: {}", ps_script);
 
         // spawn() instead of status() prevents Tauri from locking up, unfreezing the UI instantly.
-        let _ = Command::new("powershell")
-            .args(["-NoProfile", "-Command", &ps_script])
+        let mut powershell = Command::new("powershell");
+        powershell.args(["-NoProfile", "-Command", &ps_script]);
+        // No console window flash while printing from the desktop UI.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        powershell.creation_flags(CREATE_NO_WINDOW);
+        let _ = powershell
             .spawn()
             .map_err(|error| format!("failed to launch Windows print process: {error}"))?;
     }
@@ -158,10 +225,42 @@ async fn prepare_app_update(app: tauri::AppHandle) -> Result<usize, String> {
     Ok(size)
 }
 
+// Windows only: the updater launches the installer with ShellExecuteW and then
+// calls std::process::exit(0) itself, so the normal shutdown handler never
+// runs and the sidecar keeps backend\pasada-backend.exe open. Kill it and wait
+// before the installer starts replacing files. Linux does not need this: the
+// AppImage file is replaced while the old mount stays readable, and restart()
+// runs the normal shutdown path.
+#[cfg(windows)]
+fn stop_backend(app: &tauri::AppHandle) {
+    if let Some(state) = app.try_state::<BackendState>() {
+        let mut lock = state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(mut child) = lock.take() {
+            log::info!("stopping the backend before installing the update");
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+// Restores a working login screen if install() returns an error (Windows only
+// reaches this when ShellExecuteW fails; a successful install exits first).
+#[cfg(windows)]
+fn start_backend_if_stopped(app: &tauri::AppHandle) {
+    let Some(state) = app.try_state::<BackendState>() else {
+        return;
+    };
+    if state.0.lock().map(|lock| lock.is_some()).unwrap_or(true) {
+        return;
+    }
+    if let Some(dir) = locate_backend_dir(app) {
+        launch_backend(app, dir, state.inner());
+    }
+}
+
 // Installs the prepared update when one exists (no second download), or
-// downloads then installs on the spot otherwise. The app restarts itself
-// when the install completes; the Python sidecar is killed first so no
-// backend process is left holding the old install directory.
+// downloads first. The download happens while the engine still serves; it is
+// stopped only after the bytes are verified, immediately before install.
 #[tauri::command]
 async fn install_app_update(app: tauri::AppHandle) -> Result<(), String> {
     let updater = app.updater().map_err(|error| error.to_string())?;
@@ -169,47 +268,42 @@ async fn install_app_update(app: tauri::AppHandle) -> Result<(), String> {
         return Err("No update is available.".into());
     };
 
-    log::info!("installing PASADA update {}", update.version);
+    // Reuse the background download when "prepare in background" already
+    // fetched it. The bytes were signature-verified at download time.
+    let prepared = app
+        .state::<PreparedUpdateState>()
+        .0
+        .lock()
+        .ok()
+        .and_then(|mut lock| lock.take());
 
-    #[cfg(any(windows, target_os = "linux"))]
-    {
-        // Reuse the background download when "prepare in background" already
-        // fetched it. The bytes were signature-verified at download time.
-        let state = app.state::<PreparedUpdateState>();
-        let prepared = state.0.lock().ok().and_then(|mut lock| lock.take());
-        match prepared {
-            Some(bytes) => {
-                log::info!("installing prepared update ({} bytes)", bytes.len());
-                update
-                    .install(&bytes)
-                    .map_err(|error| error.to_string())?;
-            }
-            None => {
-                // tauri-plugin-updater v2 passes the cumulative byte count (usize) and
-                // the optional total straight to the progress closure; the old
-                // DownloadEvent enum no longer exists in this API version.
-                update
-                    .download_and_install(
-                        |chunk, total| log::info!("update download: {chunk} of {total:?} bytes"),
-                        || log::info!("update download finished"),
-                    )
-                    .await
-                    .map_err(|error| error.to_string())?;
-            }
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        update
-            .download_and_install(|_, _| {}, || {})
+    let bytes = match prepared {
+        Some(bytes) => bytes,
+        None => update
+            .download(
+                |chunk, total| log::info!("update download: {chunk} of {total:?} bytes"),
+                || log::info!("update download finished"),
+            )
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| error.to_string())?,
+    };
+
+    log::info!(
+        "installing PASADA {} ({} bytes)",
+        update.version,
+        bytes.len()
+    );
+    #[cfg(windows)]
+    stop_backend(&app);
+
+    if let Err(error) = update.install(&bytes) {
+        #[cfg(windows)]
+        start_backend_if_stopped(&app);
+        return Err(error.to_string());
     }
 
-    // Relaunch into the new version. The NSIS installer on Windows usually
-    // kills this process mid-install; restart() covers the platforms where
-    // the process survives and makes the relaunch deterministic.
-    app.restart();
+    // On Windows this normally never runs (install() exits the process).
+    app.restart()
 }
 
 // The onedir backend is spawned with std::process and streamed to the
@@ -416,4 +510,36 @@ fn launch_backend(app: &tauri::AppHandle, dir: PathBuf, state: &BackendState) {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::safe_pdf_file_name;
+
+    #[test]
+    fn strips_directories_from_supplied_names() {
+        assert_eq!(safe_pdf_file_name("../../etc/passwd"), "passwd");
+        assert_eq!(safe_pdf_file_name(r"..\\..\\Windows\\evil.pdf"), "evil.pdf");
+        assert_eq!(safe_pdf_file_name("C:\\Temp\\certificate.pdf"), "certificate.pdf");
+    }
+
+    #[test]
+    fn replaces_characters_windows_cannot_use() {
+        assert_eq!(safe_pdf_file_name("MTOP:*?\"<>|.pdf"), "MTOP_______.pdf");
+        assert_eq!(safe_pdf_file_name("  ..  "), "print.pdf");
+    }
+
+    #[test]
+    fn prefixes_windows_reserved_device_names() {
+        assert_eq!(safe_pdf_file_name("CON.pdf"), "print-CON.pdf");
+        assert_eq!(safe_pdf_file_name("nul"), "print-nul");
+        assert_eq!(safe_pdf_file_name("COM1.pdf"), "print-COM1.pdf");
+    }
+
+    #[test]
+    fn keeps_names_short_and_falls_back_when_empty() {
+        assert_eq!(safe_pdf_file_name(""), "print.pdf");
+        assert_eq!(safe_pdf_file_name("...."), "print.pdf");
+        assert_eq!(safe_pdf_file_name(&"a".repeat(200)).chars().count(), 80);
+    }
 }

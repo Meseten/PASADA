@@ -130,7 +130,11 @@ describe("TodaClient — EDIT UNDO", () => {
       expect(screen.getByText(/UNIVERSAL-SENTINEL/)).toBeTruthy()
     })
     expect(screen.queryByText(/The record is back to its values before that change/)).toBeNull()
-  })
+    // Rendering the table plus the History dialog already has inner waits of
+    // 3 s. On a loaded office-development machine the 5 s default cut this
+    // off while every assertion was passing, so use the same budget as the
+    // sibling save/undo test.
+  }, 20000)
 
   it("offers 'Undo Changes' on the success toast right after an edit is saved, and undoes through it", async () => {
     mountToda("Admin")
@@ -225,5 +229,5 @@ describe("TodaClient — EDIT UNDO", () => {
       expect(screen.getByText(/Cannot undo: the SBN from that edit is now used by another record/)).toBeTruthy()
     })
     expect(PUTS().length).toBe(1)
-  })
+  }, 20000)
 })

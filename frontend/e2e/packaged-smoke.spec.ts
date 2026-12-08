@@ -16,7 +16,10 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 
 const API = "http://127.0.0.1:43888";
-const ADMIN = { first: "SMOKE", last: "ADMIN", user: "SMOKE ADMIN", pass: "password123" };
+// Same office identity as the other specs: one shared data dir is seeded by
+// whichever spec file Playwright runs first, so every spec must agree on who
+// the Admin is.
+const ADMIN = { first: "E2E", last: "ADMIN", user: "E2E ADMIN", pass: "password123" };
 const ROUTE = "BATODA";
 const OPERATOR = "PACKAGED SMOKE OPERATOR";
 

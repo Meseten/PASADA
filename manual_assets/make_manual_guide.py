@@ -575,7 +575,7 @@ def build():
     para(doc, "Office accounts: create an account by typing a first name, last name, password, and role. Reset a password by choosing the account and typing the new one. Both reach every computer in the office within seconds.")
     para(doc, "Changing a role: in the account table every row's Role column is a dropdown. Pick Clerk, Viewer, or Admin right there, confirm, and the change applies at once and syncs to every office computer within seconds. Two protections are built in: you cannot change the role of the account you are signed in with, and the office always keeps at least one active Admin, so a demotion that would remove the last admin is refused with a plain explanation. The Activity History records who changed whose role, from what to what (Chapter 9 explains what each role may do).")
     para(doc, "The account table under the forms lists every account with its role and status. Active means the account can sign in. Deactivated means it cannot, until an admin clicks Reactivate. The Deactivate button asks for confirmation first, and the button on your own row is disabled: no admin can switch off the account they are signed in with, which guarantees the office always keeps at least one working admin.")
-    para(doc, "Document templates: the certificate (MTOP) and the TODA summary are Word files with placeholders like [SBN_NO] and [NAME]. When the LGU amends a form, upload the new .docx here. PASADA checks the file is readable, counts the placeholders, warns if any are missing, keeps the previous file as a .bak beside it, and writes the upload to the audit log. One bad upload can always be undone by restoring the .bak.")
+    para(doc, "Document templates: the certificate (MTOP) and the TODA summary are Word files with placeholders like [SBN_NO] and [NAME]. When the LGU amends a form, upload the new .docx here. PASADA checks the file is readable and checks the placeholders that form needs (the certificate needs SBN_NO and NAME; the summary needs ROUTE_NAME and GRAND_TOTAL or TOTAL_TODA). If a required placeholder is missing, the upload is refused and the previous template stays in use. A good upload keeps the previous file as a .bak beside it and writes the upload to the audit log.")
     h2(doc, "Every admin power, in one list")
     data_table(doc,
         ["Power", "Where", "Notes"],
@@ -724,7 +724,7 @@ def build():
     bullets(doc, [
         "Admin: check the Administrative tab; both templates should show installed with a sensible date.",
         "If a template was replaced recently and documents look wrong, restore the .bak copy, or upload the correct .docx again.",
-        "The template must keep placeholder tokens like [SBN_NO] and [NAME]; PASADA warns during upload if any are missing.",
+        "The certificate must keep [SBN_NO] and [NAME]; the TODA summary must keep [ROUTE_NAME] and a grand-total token. PASADA refuses an upload that is missing them and keeps the previous template.",
     ])
     h2(doc, "8. The list is slow or numbers look stale")
     steps(doc, [

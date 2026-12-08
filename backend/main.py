@@ -257,7 +257,18 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=safe_ml_warmup, daemon=True).start()
     yield
 
-app = FastAPI(title="PASADA Registry API", lifespan=lifespan)
+# API SCHEMA: /docs, /redoc, and /openapi.json are a development aid. The
+# office build answers other computers on the LAN for sync, so publishing a
+# map of every endpoint and model there is needless reconnaissance. Set
+# PASADA_ENABLE_DOCS=1 only on a development machine.
+_DOCS_ENABLED = os.environ.get("PASADA_ENABLE_DOCS", "") == "1"
+app = FastAPI(
+    title="PASADA Registry API",
+    lifespan=lifespan,
+    docs_url="/docs" if _DOCS_ENABLED else None,
+    redoc_url="/redoc" if _DOCS_ENABLED else None,
+    openapi_url="/openapi.json" if _DOCS_ENABLED else None,
+)
 
 app.add_middleware(  
     CORSMiddleware,  
@@ -283,16 +294,36 @@ app.add_middleware(
   
 from starlette.requests import Request as _StarletteRequest  
 from starlette.responses import Response as _StarletteResponse  
+
+
+def _is_local_host(host: str) -> bool:
+    """True only for a loopback caller or the in-process test transport."""
+    try:
+        addr = ipaddress.ip_address(host)
+        # Windows may report an IPv4 loopback as ::ffff:127.0.0.1.
+        if getattr(addr, "ipv4_mapped", None) is not None:
+            addr = addr.ipv4_mapped
+        return addr.is_loopback
+    except ValueError:
+        return host in ("localhost", "testclient", "testserver")
+
   
 @app.middleware("http")  
-async def allow_private_network_access(request: _StarletteRequest, call_next):  
-    if request.method == "OPTIONS":  
-        response = _StarletteResponse(status_code=200)  
-    else:  
-        response = await call_next(request)  
-  
+async def security_and_private_network_headers(request: _StarletteRequest, call_next):
+    # LAN SURFACE: only the signed sync pull may answer another computer.
+    # The app window always speaks to loopback. Before, every authenticated
+    # route was reachable on 0.0.0.0, so a passive tap could steal a bearer
+    # token and use it from another machine. Now the whole API except sync is
+    # loopback-only, and sync carries only an encrypted envelope.
+    client_host = request.client.host if request.client else ""
+    if request.url.path != "/api/sync/pull" and not _is_local_host(client_host):
+        return _StarletteResponse(
+            status_code=403,
+            content='{"detail":"This API answers only this computer. Another computer may use the signed sync pull."}',
+            media_type="application/json",
+        )
     # SECURITY: reflect the Origin only when it is one of the app's own.
-    # Anything else gets no ACAO header, so browsers block the response.
+    # Anything else gets no CORS header at all, so browsers block the response.
     # Windows WebView2 sends http://tauri.localhost; WebKit sends tauri://.
     ALLOWED_ORIGINS = (
         "http://tauri.localhost",  
@@ -301,12 +332,38 @@ async def allow_private_network_access(request: _StarletteRequest, call_next):
         "http://localhost:3000",  
         "http://127.0.0.1:3000",  
     )
-    origin = request.headers.get("origin", "")  
-    if origin in ALLOWED_ORIGINS:
-        response.headers["Access-Control-Allow-Origin"] = origin  
-    response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"  
-    response.headers["Access-Control-Allow-Headers"] = "*"  
-    response.headers["Access-Control-Allow-Private-Network"] = "true"  
+    origin = request.headers.get("origin", "")
+    allowed_origin = origin in ALLOWED_ORIGINS
+
+    if request.method == "OPTIONS":
+        # A preflight from anywhere else is refused outright instead of being
+        # answered with a 200 that only the missing ACAO header makes safe.
+        if not allowed_origin:
+            return _StarletteResponse(status_code=403)
+        response = _StarletteResponse(status_code=204)
+    else:
+        response = await call_next(request)
+
+    if allowed_origin:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "*"
+        response.headers["Access-Control-Allow-Private-Network"] = "true"
+
+    # RESPONSE HARDENING: the API is JSON and file downloads, never a page to
+    # frame or run scripts from. These headers stop MIME sniffing, framing,
+    # referrer leakage, and plugin or sensor access. Cache-Control keeps a
+    # token or a registry export out of a shared browser/WebView cache.
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault("Cache-Control", "no-store")
+    if not request.url.path.startswith(("/docs", "/redoc", "/openapi.json")):
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+        )
     return response
 
 # --- JWT AUTHENTICATION CONFIGURATION ---
@@ -366,6 +423,16 @@ ACCESS_TOKEN_EXPIRE_DAYS = 30
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
 
+def _password_token_tag(password_hash: str) -> str:
+    """Short, non-reversible tag that ties a token to the current password.
+
+    The token never carries the bcrypt hash. When an Admin resets a password,
+    or the user changes it, this tag changes with it, so every session opened
+    with the old password stops working instead of remaining valid for the
+    rest of the 30-day lifetime.
+    """
+    return hashlib.sha256((password_hash or "").encode("utf-8")).hexdigest()[:16]
+
 def create_access_token(data: dict):
     to_encode = data.copy()
     # timezone-aware na UTC para hindi na mag-warning sa Python 3.12+ (deprecated na yung utcnow)
@@ -416,10 +483,12 @@ class RouteRenameRequest(BaseModel):
     override_reason: str = ""
 
 class UserCreate(BaseModel):
-    first_name: str
-    last_name: str
-    username: str
-    password: str
+    first_name: str = Field(min_length=1, max_length=60)
+    last_name: str = Field(min_length=1, max_length=60)
+    username: str = Field(min_length=3, max_length=60)
+    # bcrypt reads at most 72 bytes. Without this cap an Admin could create a
+    # 100-character password that silently ignores everything after byte 72.
+    password: str = Field(min_length=8, max_length=72)
     # Optional for older clients; the bundled UI always sends it.
     password_confirm: Optional[str] = None
     role: str
@@ -433,14 +502,14 @@ class SettingsUpdate(BaseModel):
     enable_esignature: Optional[bool] = False 
 
 class PasswordUpdate(BaseModel):
-    new_password: str
+    new_password: str = Field(min_length=8, max_length=72)
 
 class UsernameUpdate(BaseModel):
-    new_username: str
+    new_username: str = Field(min_length=3, max_length=60)
 
 class AdminPasswordReset(BaseModel):
     username: str
-    new_password: str
+    new_password: str = Field(min_length=8, max_length=72)
     # Optional for older clients; the bundled UI always sends it.
     password_confirm: Optional[str] = None
 
@@ -476,6 +545,7 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
     try:
         payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[ALGORITHM])
         username: str = payload.get("sub")
+        password_tag = payload.get("pwd")
         if username is None:
             raise HTTPException(status_code=401, detail="Invalid token payload")
     except JWTError:
@@ -484,6 +554,14 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
     user = db.query(User).filter(User.username == username).first()
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
+    # PASSWORD CHANGE REVOKES SESSIONS: a token is only valid while it matches
+    # the password hash it was issued with. Tokens issued before this claim
+    # existed are refused once, which forces a fresh sign-in on upgrade.
+    if not password_tag or not hmac.compare_digest(
+            password_tag, _password_token_tag(user.password_hash)):
+        raise HTTPException(
+            status_code=401,
+            detail="Your password changed. Sign in again with the new password.")
     if getattr(user, "is_deactivated", False):
         # A deactivated account's tokens stop working immediately: sign-in is
         # refused and every signed-in session is dropped on its next request.
@@ -503,11 +581,7 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
 def require_local_client(request: Request):
     """Refuses an auth call that did not come from this computer."""
     host = request.client.host if request.client else ""
-    try:
-        local = ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        local = host in ("localhost", "testclient", "testserver")
-    if not local:
+    if not _is_local_host(host):
         raise HTTPException(
             status_code=403,
             detail="This action is only available in the app on this computer.")
@@ -1034,6 +1108,7 @@ def delete_single_operator(identifier: str, route: Optional[str] = None,
     invalidate_ml_cache(target_route)
     clear_api_caches()
     log_action(db, get_full_name(current_user), "DELETE_RECORD", identifier, "ALL", f"Soft deleted operator record {clean_sbn}.")
+    sync_engine.notify_records_changed()
     return {"message": f"{count} operator(s) deleted successfully."}
 
 @app.post("/api/operators/bulk-delete")
@@ -1062,6 +1137,7 @@ def delete_bulk_operators(payload: BulkDeleteRequest, current_user: User = Depen
     invalidate_ml_cache() 
     clear_api_caches()
     log_action(db, get_full_name(current_user), "BULK_DELETE", "0", "ALL", f"Bulk deleted {deleted_count} operator record(s).")
+    sync_engine.notify_records_changed()
     return {"message": f"{deleted_count} operator(s) deleted successfully."}
 
 @app.delete("/api/routes/{route_name}")
@@ -1113,6 +1189,7 @@ def delete_entire_route(route_name: str, override_reason: str = "", current_user
     clear_api_caches()
     log_action(db, get_full_name(current_user), "DELETE_ROUTE", "0", route_to_delete,
                f"Single-admin override: soft deleted entire route line '{route_to_delete}' containing {count} record(s). Reason: {reason}")
+    sync_engine.notify_records_changed()
     return {"message": f"Route '{route_to_delete}' deleted successfully."}
 
 @app.post("/api/operators/{record_id}/restore")
@@ -1129,6 +1206,7 @@ def restore_single_operator(record_id: str, current_user: User = Depends(get_cur
     clear_api_caches()
     
     log_action(db, get_full_name(current_user), "RESTORE_RECORD", record.id, record.route, f"Restored operator record {record.sbn_no}.")
+    sync_engine.notify_records_changed()
     return {"message": "Operator restored successfully."}
 
 @app.put("/api/operators/{record_id}/revert/{log_id}")
@@ -1203,6 +1281,7 @@ def revert_to_edit_snapshot(record_id: str, log_id: str, current_user: User = De
         old_value=previous_sbn or "NONE",
         new_value=restored_sbn or "NONE",
     )
+    sync_engine.notify_records_changed()
     return {"message": "Edit undone. The record is back to its values before that change."}
 
 
@@ -1354,12 +1433,15 @@ def get_record_restore_status(record_id: str, current_user: User = Depends(get_c
 @app.get("/admin/tickets")
 def list_tickets(status_filter: str = "pending", mine: bool = False,
                  current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Approval queue for the Admin Console. Clerks also read it to see their
-    own requests' status, so the list is open to any signed-in account.
-    mine=true narrows it to the caller's own filings ("My Requests"): the
-    queue is shared, but a clerk does not need to read other people's asks."""
+    """Approval queue for the Admin Console, and each person's own requests.
+
+    An Admin must see every pending ticket in order to approve it. A Clerk
+    sees only their own filings, even if the caller forgets `mine=true`:
+    otherwise anyone signed in could read another person's reasons and the
+    records named in their requests.
+    """
     q = db.query(ApprovalTicket)
-    if mine:
+    if mine or current_user.role != "Admin":
         q = q.filter(ApprovalTicket.created_by == get_full_name(current_user))
     if status_filter != "all":
         q = q.filter(ApprovalTicket.status == status_filter)
@@ -1994,7 +2076,10 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
         db.rollback()
     
     full_name = get_full_name(user)
-    access_token = create_access_token(data={"sub": username_upper})
+    access_token = create_access_token(data={
+        "sub": username_upper,
+        "pwd": _password_token_tag(user.password_hash),
+    })
     
     log_action(db, full_name, "LOGIN", "0", "SYSTEM", "Successful authentication")
     return {
@@ -2928,12 +3013,18 @@ def sync_pull(since: str, request: Request, db: Session = Depends(get_db)):
     # historical updated_at values) is then pulled once in full instead of
     # never.
     peer_max = db.query(func.max(FranchiseRecord.updated_at)).scalar()
-    return {
+    payload = {
         "records": [attach_status(r) for r in records],
         "users": safe_users,
         "server_max_updated_at": peer_max.isoformat() if peer_max else None,
         "record_count": db.query(FranchiseRecord).count(),
     }
+    # ENCRYPTED ON THE WIRE: the signature already proved who asked, but the
+    # answer itself used to travel as readable JSON. Bind the envelope to this
+    # request's nonce so a captured response cannot be replayed. Encode the
+    # ORM rows and datetimes the same way FastAPI would before encrypting;
+    # json.dumps alone would turn each record object into a string.
+    return sync_engine.encrypt_sync_payload(jsonable_encoder(payload), nonce)
 
 # --- ADMIN CONSOLE: TEMPLATE MANAGEMENT ---
 # 25010 Characteristic: Maintainability. The certificate (template.docx) and
@@ -2959,7 +3050,45 @@ ALLOWED_TEMPLATE_FILES = {
     "certificate": "template.docx",
     "toda_summary": "dashboard_template.docx",
 }
+# The generator fills different placeholders in each form. Checking every
+# upload for [SBN_NO]/[NAME] was wrong: a TODA summary has neither, so a
+# perfectly valid summary was saved and then warned about.
+TEMPLATE_REQUIRED_TOKENS = {
+    "certificate": ("SBN_NO", "NAME"),
+    "toda_summary": ("ROUTE_NAME",),
+}
+TEMPLATE_ONE_OF_TOKENS = {
+    "toda_summary": ("GRAND_TOTAL", "TOTAL_TODA"),
+}
+_TEMPLATE_TOKEN_RE = re.compile(r"\{\{\s*([A-Z0-9_]+)\s*\}\}|\[\s*([A-Z0-9_]+)\s*\]")
 MAX_TEMPLATE_BYTES = 20 * 1024 * 1024  # a real form is a few hundred KB
+
+
+def _template_token_counts(doc) -> dict:
+    """Count placeholders in every body paragraph, including table cells.
+
+    Word stores a token in runs, so reading only `paragraph.text` can miss
+    tokens split across formatting. Walking the body XML and joining each
+    paragraph's text nodes handles runs, tables, and nested tables the same
+    way the generator reads them.
+    """
+    from docx.oxml.ns import qn
+    counts: dict[str, int] = {}
+    for paragraph in doc.element.body.iter(qn("w:p")):
+        text = "".join(node.text or "" for node in paragraph.iter(qn("w:t"))).upper()
+        for match in _TEMPLATE_TOKEN_RE.finditer(text):
+            name = (match.group(1) or match.group(2)).strip()
+            counts[name] = counts.get(name, 0) + 1
+    return counts
+
+
+def _template_missing_tokens(template_key: str, counts: dict) -> list[str]:
+    missing = [token for token in TEMPLATE_REQUIRED_TOKENS.get(template_key, ())
+               if counts.get(token, 0) == 0]
+    required_any = TEMPLATE_ONE_OF_TOKENS.get(template_key, ())
+    if required_any and not any(counts.get(token, 0) for token in required_any):
+        missing.append(" or ".join(required_any))
+    return missing
 MAX_IMPORT_FILE_BYTES = 50 * 1024 * 1024  # a month of Excel rows is a few MB
 
 def _template_status(template_key: str) -> dict:
@@ -3002,11 +3131,23 @@ async def upload_template(template_key: str, file: UploadFile = File(...),
     from io import BytesIO as _BytesIO
     try:
         doc = _Doc(_BytesIO(data))
-        token_count = sum(
-            1 for p in doc.paragraphs for token in ("[SBN_NO]", "{{SBN_NO}}", "[NAME]", "{{NAME}}")
-            if token in p.text)
+        token_counts = _template_token_counts(doc)
     except Exception:
         raise HTTPException(status_code=400, detail="File is not a readable Word document.")
+
+    missing = _template_missing_tokens(template_key, token_counts)
+    if missing:
+        raise HTTPException(
+            status_code=400,
+            detail=("This template does not contain the placeholder(s) PASADA needs: "
+                    + ", ".join(missing)
+                    + ". Nothing was replaced, so the previous template is still in use."),
+        )
+    recognized = sum(token_counts.get(token, 0)
+                     for token in TEMPLATE_REQUIRED_TOKENS.get(template_key, ()))
+    required_any = TEMPLATE_ONE_OF_TOKENS.get(template_key, ())
+    if required_any:
+        recognized += sum(token_counts.get(token, 0) for token in required_any)
 
     target = os.path.join(TEMPLATE_DIR, filename)
     backup = os.path.join(TEMPLATE_DIR, filename + ".bak")
@@ -3019,10 +3160,11 @@ async def upload_template(template_key: str, file: UploadFile = File(...),
     # never silently in the first machine's production database.
     log_action(db=db, clerk_name=get_full_name(current_user), action="TEMPLATE_UPLOAD",
                target_id="0", target_route="SYSTEM",
-               details=f"Uploaded new {filename} ({len(data)} bytes, {token_count} SBN/NAME tokens found).")
+               details=f"Uploaded new {filename} ({len(data)} bytes, found placeholders: {', '.join(sorted(token_counts)) or 'none'}).")
     return {"status": "success", "template": filename, "size": len(data),
-            "recognized_tokens": token_count,
-            "warning": None if token_count > 0 else "No [SBN_NO]/[NAME] tokens found. Check the document before printing certificates."}
+            "recognized_tokens": recognized,
+            "found_tokens": sorted(token_counts),
+            "warning": None}
 
 @app.get("/admin/diagnostics")
 def admin_diagnostics(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -3183,6 +3325,7 @@ def create_franchise(record: FranchiseCreate, current_user: User = Depends(get_c
     clear_api_caches()
     
     log_action(db, full_name, "CREATE_RECORD", new_record.id, new_record.route, f"Registered new operator {record.operator_name or 'VACANT'} under SBN {record.sbn_no} ({record.route})")
+    sync_engine.notify_records_changed()
     
     return {
         "status": "success", 
@@ -3402,7 +3545,8 @@ def update_franchise(
         log_action(db, full_name, "EDIT_RECORD", db_record.id, db_record.route,
                    f"Updated record for {db_record.operator_name or 'VACANT'} - SBN {db_record.sbn_no} ({db_record.route})",
                    before_values=before_values)
-        
+
+    sync_engine.notify_records_changed()
     return {
         "status": "success",
         "issue_date": db_record.issue_date.isoformat() if db_record.issue_date else None,
@@ -3430,9 +3574,16 @@ async def upload_database_file(file: UploadFile = File(...),
         member_name = None
         try:
             written = 0
-            with zipfile.ZipFile(io.BytesIO(await file.read())) as zf:
+            # STREAM THE ARCHIVE, do not read it into RAM. A 50 MB ZIP or a
+            # deliberately padded one used to be loaded whole before any size
+            # check ran. ZipFile can read the already-spooled UploadFile.
+            file.file.seek(0)
+            with zipfile.ZipFile(file.file) as zf:
+                members = zf.infolist()
+                if len(members) > 2000:
+                    raise HTTPException(status_code=400, detail="This ZIP contains too many entries to be a PASADA backup.")
                 # Pick the largest .db member; the nightly zip holds exactly one.
-                db_members = [i for i in zf.infolist()
+                db_members = [i for i in members
                               if not i.is_dir() and i.filename.lower().endswith(".db")
                               and not os.path.basename(i.filename).startswith("._")]
                 if not db_members:
@@ -3668,6 +3819,7 @@ async def restore_database_file(file: UploadFile = File(...),
         invalidate_ml_cache()
         clear_api_caches()
         log_action(db, get_full_name(current_user), "DATABASE_RESTORE", "0", "ALL", f"Restored DB: {restored_updated} updated, {restored_inserted} inserted.")
+        sync_engine.notify_records_changed()
         return {"restored_updated": restored_updated, "restored_inserted": restored_inserted}
     except Exception as e:
         if db: db.rollback()

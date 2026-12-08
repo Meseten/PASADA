@@ -1,6 +1,6 @@
 # PASADA LAN Sync Protocol (v1)
 
-*Counts reviewed November 21, 2026; current values are in `CURRENT_STATE.md`.*
+*Reviewed December 8, 2026 for 0.82.16; current values are in `CURRENT_STATE.md`.*
 
 Wire format for machine-to-machine discovery and record pulls on the office
 LAN. Everything below is verified by `backend/tests/test_sync_security.py`.
@@ -17,6 +17,38 @@ LAN. Everything below is verified by `backend/tests/test_sync_security.py`.
 The cluster secret lives in `cluster_secret.key` next to the database
 (permissions: readable by the logged-in user only) and **never crosses the
 network** in readable form.
+
+## 0.82.16 wire break and data retention
+
+0.82.16 changed the pull response from readable JSON to the encrypted
+envelope above. A 0.82.16 computer refuses a plaintext response and an older
+computer cannot read the new envelope, so **every office computer must be
+updated before records move again**. The block is a protocol mismatch, not
+data loss.
+
+Each computer owns its own `pasada_production.db`. Installing a new build,
+starting a peer, or failing a pull never truncates that file. A fresh or
+reinstalled computer starts with an empty local database and fills in from a
+peer only after the upgrade matches; it does not erase the peer. A merge can
+mark a row deleted only when the peer sends a real `is_deleted` tombstone for
+a row that peer already has. An empty peer cannot tombstone the office.
+
+If the UI looks empty, check three things before touching the file:
+
+1. Admin Console → Technical → Records saved. The live check on December 8,
+   2026 reported 6,136 registry rows and 5,677 active rows.
+2. The data folder. On Linux it is `~/.local/share/PASADA/`; on Windows it is
+   `%LOCALAPPDATA%\LGU\PASADA\`. A `pasada_production.db` with a recent WAL
+   file is the live registry.
+3. The newest `PASADA_Backup_*.zip` in its `backups` folder. The pre-upgrade
+   check on this machine is also kept in the non-pruned `recovery` folder as
+   `PASADA_Backup_2026-12-08_143146_pre_0.82.16.zip` (876,467 bytes,
+   `sha256 da01af36...`), containing 6,136 records, 1 account, and 156 audit
+   rows. It was taken with SQLite's backup API, so WAL commits are included.
+
+Never replace the database with an empty file to "fix" a sync error. Update
+the other computers, confirm the Admin Console record count, then use the
+normal restore path if a backup is actually needed.
 
 ## Discovery broadcast (UDP, every 10 s)
 
@@ -49,7 +81,24 @@ X-Cluster-Signature: <hmac_hex("PULL:<peer_ip>:<ts>:<nonce>")>
 - Signature covers the IP the request is **addressed to** — replaying it at a
   different peer fails.
 - Freshness window `PULL_MAX_AGE_SECONDS`, nonce cache on the receiving side.
-- Response: JSON `{ records: [...], users: [...] }` (see §Users).
+- Only this route is answered to a non-loopback caller. Every other API route,
+  including `/health`, auth, admin, and downloads, is loopback-only.
+- Response: an AES-256-GCM envelope, not readable JSON:
+
+```
+{ "format": "PASADA_SYNC_V1",
+  "nonce": "<base64 12 bytes>",
+  "ciphertext": "<base64>" }
+```
+
+  The key is `HKDF-SHA256(cluster_secret, salt="PASADA-SYNC-PAYLOAD",
+  info="AES-256-GCM v1")`, separate from the HMAC key. The AAD is
+  `PASADA_SYNC_V1:<request nonce>`, so a captured response does not open for a
+  different pull. A peer that receives plaintext raises an error and counts the
+  pull as failed; there is no downgrade path. All office computers must run the
+  same 0.82.16-or-later build before sync works.
+
+  The decrypted body is `{ records: [...], users: [...] }` (see §Users).
 
 ## Users
 
@@ -102,8 +151,8 @@ but their home computer until an admin reset them.
   row whose `id` is unknown but whose `sbn_no` already exists on this
   machine updates that row in place instead of inserting a twin — this is
   what once doubled the live count to 12,246 against roughly 6,120 real records
-  when both computers held copies imported on each. The registry now holds 6,137
-  records in total (see `CURRENT_STATE.md`). The local row keeps
+  when both computers held copies imported on each. The registry held 6,136
+  rows on December 8, 2026 (see `CURRENT_STATE.md`). The local row keeps
   **its own id** even when the peer's copy has a different one, so history
   entries and approval tickets keep pointing at it. Verified by
   `tests/test_sync_failure_paths.py::test_same_sbn_from_peer_fuses_instead_of_duplicating`.

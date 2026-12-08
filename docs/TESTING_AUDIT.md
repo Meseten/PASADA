@@ -4,7 +4,8 @@
 **Environment:** Linux development machine; backend Python 3.12 in `pasada/backend/venv`,
 frontend Node 22.23.4 with vitest 4.1.12; isolated `PASADA_DATA_DIR` under `/tmp` for
 every run, never the office database.
-**Version under test:** 0.82.14.
+**Version under test at the baseline:** 0.82.14. The current 0.82.16 re-run is in
+section 1A; the November tables below are kept as the historical baseline.
 
 This document records what was actually executed, what each layer covers, and what is
 still unverified. It exists so a reader does not have to take "all tests pass" on trust:
@@ -12,7 +13,45 @@ the commands, timings, and counts below are from the runs of this date.
 
 ---
 
-## 1. Commands and results
+## 1A. December 7 to 8, 2026 re-run (current)
+
+Executed on the same Linux machine against the uncommitted 0.82.16 tree, with a
+fresh `PASADA_DATA_DIR=/tmp/pasada-review-db`. This is the run the README and
+`CURRENT_STATE.md` quote.
+
+| Command | Result |
+|---|---|
+| `PASADA_DATA_DIR=/tmp/pasada-review-db venv/bin/python -m pytest -q` | **246 passed, 1 failed** of 247 collected, 5 warnings, exit 1. The one failure is the load-sensitive write-throughput budget, not a functional assertion. The 50k cold-stats budget passed. |
+| `npx vitest run` | **51 passed** in 12 files, exit 0 |
+| `npx playwright test --project=chromium` | **13 passed** (4 packaged smoke, 5 core flows, 4 responsive/window checks), exit 0 |
+| `npx eslint src` | exit 0 |
+| `npx tsc --noEmit` | exit 0 |
+| `npm run build` | exit 0 |
+| `cargo check` / Tauri release build | exit 0 |
+| `npm run check:versions` | exit 0, four fields at 0.82.16 |
+
+The one backend failure is `test_performance.py::test_concurrent_write_throughput`:
+0.464 s per write against a 0.300 s budget. Re-run alone it still fails at 0.470 s,
+and it still fails with `notify_records_changed` and `notify_users_changed` replaced
+by no-ops, so the sync nudge is not the cause. The budget is a machine-speed signal
+and was deliberately not relaxed. Every functional test passed.
+
+New coverage in this run: session-end diagnostics (`api.test.ts`), blocked-storage
+logout (`api.test.ts`), the backup snooze rules (`backup-reminder.test.ts`), three
+dashboard component tests for snooze, expiry, and clearing after a successful backup,
+the AES-256-GCM sync envelope and request-nonce binding (`test_sync_security.py`),
+the LAN loopback gate (`test_security_hardening.py`), table-cell template-token
+validation with a refusal that leaves the previous template byte-for-byte
+unchanged (`test_admin_console.py`), and the Clerk/Admin approval-ticket
+visibility split (`test_admin_console.py`).
+
+Windows-only items remain unrun: NSIS install, update replacement, Word PDF export,
+firewall prompts, and Authenticode. The Windows smoke job in `release.yml` is
+non-blocking until it is observed green on a Windows runner.
+
+---
+
+## 1. November 21, 2026 baseline
 
 | Command | Where | Result |
 |---|---|---|
@@ -52,7 +91,11 @@ clicks when it appeared late. Both are test-harness corrections, not product cha
 
 ---
 
-## 2. Backend inventory: 233 tests in 25 files
+## 2. Backend inventory (December 8, 2026: 247 collected tests in 23 files)
+
+The current tree has 23 files and 241 test functions (247 collected); the
+December 7 re-run in section 1A is the authoritative current result. The table
+below still names the files that existed at the November baseline.
 
 | File | What it pins |
 |---|---|
@@ -164,7 +207,7 @@ exit 0. Nothing was suppressed and no rule was disabled:
 ```bash
 cd pasada/backend
 source venv/bin/activate
-PASADA_DATA_DIR=/tmp/pasada_test pytest -q            # 233 tests, ~12-13 minutes
+PASADA_DATA_DIR=/tmp/pasada_test pytest -q            # 247 tests, ~12 minutes
 
 cd ../frontend
 export PATH="$HOME/.nvm/versions/node/v22.23.4/bin:$PATH"

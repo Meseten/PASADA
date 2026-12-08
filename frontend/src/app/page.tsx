@@ -6,7 +6,7 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";  
 import { Eye, EyeOff, Loader2, Moon, Sun, ShieldQuestion, ArrowLeft, KeyRound, Lock } from "lucide-react";  
 import { useTheme } from "next-themes";  
-import { API_URL, describeAuthError } from "@/lib/api";  
+import { API_URL, describeAuthError, type SessionEnd } from "@/lib/api";
 import { useMounted, useStoredString } from "@/lib/client-store";
 
 type TauriWindow = Window & { __TAURI_INTERNALS__?: unknown };
@@ -40,6 +40,27 @@ function ThemeToggle() {
 
 type RecoverStep = "username" | "questions" | "newpass";
 
+function parseSessionEnd(raw: string): SessionEnd | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as Partial<SessionEnd>;
+    if (typeof value.path !== "string" || typeof value.method !== "string") return null;
+    return {
+      path: value.path,
+      method: value.method,
+      at: typeof value.at === "string" ? value.at : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
+function formatSessionEndTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
 export default function Login() {  
   const router = useRouter();  
   const [username, setUsername] = useState("");  
@@ -53,6 +74,8 @@ export default function Login() {
   // the right answer for the first frame.
   const mounted = useMounted();
   const storedToken = useStoredString(["token", "pasada_token"], "")[0];
+  const [sessionEndRaw] = useStoredString(["pasada_session_end"], "");
+  const sessionEnd = parseSessionEnd(sessionEndRaw);
   const isCheckingSession = !mounted;
 
   // DIAGNOSTIC STATE
@@ -179,6 +202,9 @@ export default function Login() {
  
         localStorage.setItem("token", data.access_token);  
         localStorage.setItem("full_name", data.full_name);  
+        // A fresh sign-in starts a new session, so the previous sign-out note
+        // no longer applies.
+        localStorage.removeItem("pasada_session_end");
  
         router.replace("/dashboard");  
       } else { 
@@ -353,6 +379,16 @@ export default function Login() {
           </div>  
         ) : mode === "login" ? (  
           <form onSubmit={handleLogin} className="space-y-5 animate-in fade-in">  
+            {sessionEnd && (
+              <div className="p-3 bg-amber-500/10 border border-amber-500/25 text-amber-800 dark:text-amber-300 text-xs rounded-lg" role="status">
+                <p className="font-bold">You were signed out automatically</p>
+                <p className="mt-0.5">
+                  The saved session was rejected by the service on{" "}
+                  <span className="font-mono">{sessionEnd.method} {sessionEnd.path}</span>
+                  {sessionEnd.at ? ` at ${formatSessionEndTime(sessionEnd.at)}` : ""}. Sign in again.
+                </p>
+              </div>
+            )}
             {error && (  
               <div className="p-3 bg-red-500/10 border border-red-500/20 text-red-600 text-sm rounded-lg font-bold text-center" role="alert">  
                 {error}  

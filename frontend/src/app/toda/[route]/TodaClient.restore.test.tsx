@@ -128,7 +128,9 @@ describe("TodaClient — RESTORE VIA HISTORY (CHANGE 1)", () => {
     })
     // After filing, the dialog re-checked the state and shows "pending".
     await waitFor(() => expect(screen.getByRole("button", { name: "Restore pending approval" })).toBeDisabled())
-  })
+    // Heavy table plus History render with a 3 s inner wait. The 5 s default
+    // expires on a busy development machine even when every step passes.
+  }, 20000)
 
   it("tells a Clerk there is already a pending request and disables the button", async () => {
     mountToda("Clerk")

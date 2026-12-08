@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { API_URL, fetchWithAuth } from "@/lib/api";
 import { loadJson } from "@/lib/load";
 import { useMounted, useStoredString } from "@/lib/client-store";
+import { BACKUP_SNOOZE_DAYS, backupSucceeded, createBackupDismissal, isBackupReminderDismissed } from "@/lib/backup-reminder";
 
 const COLORS = ['#10b981', '#f59e0b', '#ef4444'];
 
@@ -86,18 +87,36 @@ export default function Dashboard() {
     const [isDownloadingMasterlist, setIsDownloadingMasterlist] = useState(false);
     // Backup health: a registry whose only copies live on this PC is one
     // lightning strike away from being gone, so a stale backup is shown here
-    // where the office actually looks every morning.
-    const [backupAgeHours, setBackupAgeHours] = useState<number | null | undefined>(undefined);
-    const [backupBannerDismissed, setBackupBannerDismissed] = useState(false);
+    // where the office actually looks every morning. A dismissal is stored
+    // against the newest backup file so it survives navigation and restarts.
+    // "No backup yet" is only snoozed, because hiding that warning forever
+    // would leave the office with no off-machine copy at all.
+    type BackupStatus = { age_hours: number | null; latest_file: string | null; stale: boolean };
+    const [backupStatus, setBackupStatus] = useState<BackupStatus | null>(null);
+    const [backupDismissal, setBackupDismissal] = useStoredString(["pasada_backup_banner_dismissed"], "");
+    const backupEpisode = backupStatus?.latest_file ?? "none";
+    const backupDismissed = isBackupReminderDismissed(backupDismissal, backupEpisode);
 
     useEffect(() => {
         let alive = true;
         fetchWithAuth(`${API_URL}/backup/status`)
             .then(async (res) => (res.ok ? res.json() : null))
-            .then((data) => { if (alive && data) setBackupAgeHours(data.age_hours ?? null); })
+            .then((data) => {
+                if (!alive || !data) return;
+                const latestFile = data.latest_file ?? null;
+                const stale = Boolean(data.stale);
+                setBackupStatus({
+                    age_hours: data.age_hours ?? null,
+                    latest_file: latestFile,
+                    stale,
+                });
+                // A real, current backup settles the warning. Do not let an
+                // old dismissal suppress the next time it goes stale.
+                if (backupSucceeded(latestFile, stale)) setBackupDismissal("");
+            })
             .catch(() => { /* the banner stays hidden rather than guess */ });
         return () => { alive = false; };
-    }, []);
+    }, [setBackupDismissal]);
 
     const [downloadedFiles, setDownloadedFiles] = useState<Set<string>>(new Set());
     const [dupModalOpen, setDupModalOpen] = useState(false);
@@ -491,20 +510,34 @@ export default function Dashboard() {
                 </div>
             )}
             {/* TODA SUMMARY PREVIEW MODAL */}
-            {backupAgeHours !== undefined && (backupAgeHours === null || backupAgeHours > 48) && !backupBannerDismissed && (
+            {backupStatus?.stale && !backupDismissed && (
                 <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 flex items-start gap-3" role="alert">
                     <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
                     <div className="flex-1 min-w-0">
                         <p className="font-bold text-amber-700 dark:text-amber-400 text-sm">
-                            {backupAgeHours === null
+                            {backupStatus.age_hours === null
                                 ? "This computer has no registry backup yet"
-                                : `The last registry backup is ${Math.round((backupAgeHours as number) / 24)} day(s) old`}
+                                : `The last registry backup is ${Math.round(backupStatus.age_hours / 24)} day(s) old`}
                         </p>
                         <p className="text-xs text-amber-700/90 dark:text-amber-400/90 mt-1">
                             If this computer fails, everything in PASADA goes with it. Open Settings, then Backup, and download a copy to a USB drive kept outside the office.
                         </p>
                     </div>
-                    <button onClick={() => setBackupBannerDismissed(true)} aria-label="Dismiss backup warning" className="text-amber-600 hover:text-amber-800 shrink-0">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setBackupDismissal(createBackupDismissal(backupEpisode));
+                            showToast(
+                                backupEpisode === "none"
+                                    ? `Backup reminder snoozed for ${BACKUP_SNOOZE_DAYS} days`
+                                    : "Backup reminder hidden until the next backup is overdue",
+                                "success",
+                            );
+                        }}
+                        aria-label="Dismiss backup warning"
+                        title="Dismiss"
+                        className="shrink-0 rounded-lg p-1.5 -m-1 text-amber-700 hover:bg-amber-500/20 hover:text-amber-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 dark:text-amber-400 dark:hover:text-amber-200"
+                    >
                         <X className="h-4 w-4" />
                     </button>
                 </div>

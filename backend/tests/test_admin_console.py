@@ -222,17 +222,36 @@ def test_template_upload_roundtrip_and_rejection(client):
                       files={"file": ("template.docx", fake, "application/octet-stream")})
     assert bad.status_code == 400
 
-    # A .docx without the placeholder tokens uploads but carries a warning,
-    # so the admin knows to check before printing certificates.
+    # A TODA summary uses its own table placeholders, not [SBN_NO]/[NAME].
+    # This is the real client case: the tokens are inside table cells.
+    summary = Document()
+    table = summary.add_table(rows=2, cols=4)
+    for cell, token in zip(table.rows[0].cells, ("[ROW_NO]", "[ROUTE_NAME]", "[ROUTE_TOTAL]", "[GRAND_TOTAL]")):
+        cell.text = token
+    table.rows[1].cells[1].text = "{{ROUTE_NAME}}"
+    buf2 = io.BytesIO()
+    summary.save(buf2)
+    buf2.seek(0)
+    accepted = client.post("/admin/templates/toda_summary", headers=admin,
+                           files={"file": ("dashboard_template.docx", buf2, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")})
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["recognized_tokens"] >= 2
+    assert "ROUTE_NAME" in accepted.json()["found_tokens"]
+
+    # A summary without its marker row is rejected BEFORE replacing the good
+    # file. "Uploaded" must never mean "installed but it will print blanks".
+    installed = os.path.join(main.TEMPLATE_DIR, "dashboard_template.docx")
+    before = open(installed, "rb").read()
     empty = Document()
     empty.add_paragraph("no tokens here")
-    buf2 = io.BytesIO()
-    empty.save(buf2)
-    buf2.seek(0)
-    warned = client.post("/admin/templates/toda_summary", headers=admin,
-                         files={"file": ("dashboard_template.docx", buf2, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")})
-    assert warned.status_code == 200
-    assert warned.json()["warning"]
+    buf3 = io.BytesIO()
+    empty.save(buf3)
+    buf3.seek(0)
+    refused = client.post("/admin/templates/toda_summary", headers=admin,
+                          files={"file": ("dashboard_template.docx", buf3, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")})
+    assert refused.status_code == 400
+    assert "ROUTE_NAME" in refused.json()["detail"]
+    assert open(installed, "rb").read() == before
 
 
 def test_log_routes_filter_is_toda_only(client):
@@ -315,7 +334,34 @@ def test_approval_ticket_full_flow(client):
     assert decided.status == "rejected" and decided.result_note == "wrong line"
     db.close()
 
-    # 4. Clerks read the queue to see their own request's fate, but cannot decide.
+    # 4. Clerks read their own request's fate, but cannot read another
+    # person's request and cannot decide anything.
     view = client.get("/admin/tickets?status_filter=all", headers=clerk)
     assert view.status_code == 200
     assert client.post(f"/admin/tickets/{ren_ticket['id']}/approve", headers=clerk).status_code == 403
+
+
+def test_clerk_cannot_read_another_persons_requests(client):
+    db = TestingSessionLocal()
+    db.add(User(first_name="PRIVACY", last_name="ADMIN", username="PRIVACY ADMIN",
+                password_hash=pwd_context.hash("privacyadmin1"), role="Admin"))
+    db.add(User(first_name="PRIVACY", last_name="CLERK", username="PRIVACY CLERK",
+                password_hash=pwd_context.hash("privacyclerk1"), role="Clerk"))
+    db.add(ApprovalTicket(created_by="PRIVACY CLERK", ticket_type="record_restore",
+                          payload_json='{"record_ids": []}', reason="my private note"))
+    db.add(ApprovalTicket(created_by="SOMEONE ELSE", ticket_type="route_delete",
+                          payload_json='{"route": "SECRETLINE"}', reason="not this clerk's business"))
+    db.commit()
+    db.close()
+
+    clerk = _token(client, "PRIVACY CLERK", "privacyclerk1")
+    seen = client.get("/admin/tickets?status_filter=all", headers=clerk)
+    assert seen.status_code == 200
+    assert {t["created_by"] for t in seen.json()} == {"PRIVACY CLERK"}
+    # The same rule holds when a client omits mine=true.
+    assert all(t["created_by"] == "PRIVACY CLERK" for t in seen.json())
+
+    admin = _token(client, "PRIVACY ADMIN", "privacyadmin1")
+    whole_queue = client.get("/admin/tickets?status_filter=all", headers=admin)
+    assert whole_queue.status_code == 200
+    assert any(t["created_by"] == "SOMEONE ELSE" for t in whole_queue.json())

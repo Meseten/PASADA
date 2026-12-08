@@ -3,7 +3,7 @@
 // 25010 Characteristic: Maintainability
 
 import { describe, it, expect, vi } from 'vitest';
-import { computeRecordStatus, fetchWithAuth, resolveAutoChangeMotorDate } from './api';
+import { clearAuthAndRedirect, computeRecordStatus, fetchWithAuth, resolveAutoChangeMotorDate } from './api';
 
 const mockLocation = { href: '' };
 Object.defineProperty(window, 'location', {
@@ -42,6 +42,8 @@ describe('API Library', () => {
 
     describe('fetchWithAuth', () => {
         it('intercepts 401 and asks the app shell to show the login page', async () => {
+            localStorage.clear();
+            localStorage.setItem('token', 'still-here');
             const expired = vi.fn();
             window.addEventListener('pasada:auth-expired', expired);
             vi.mocked(global.fetch).mockResolvedValueOnce({ status: 401 } as Response);
@@ -49,6 +51,26 @@ describe('API Library', () => {
             await expect(fetchWithAuth('/test')).rejects.toThrow('Session expired. Please log in again.');
             expect(expired).toHaveBeenCalledTimes(1);
             expect(localStorage.getItem('token')).toBeNull();
+            // The sign-out note names the rejected request but stores no token.
+            const note = JSON.parse(localStorage.getItem('pasada_session_end') || '{}');
+            expect(note.path).toBe('/test');
+            expect(note.method).toBe('GET');
+            expect(typeof note.at).toBe('string');
+            expect(JSON.stringify(note)).not.toContain('still-here');
+            window.removeEventListener('pasada:auth-expired', expired);
+        });
+
+        it('still signals the login screen when storage removal is blocked', () => {
+            const expired = vi.fn();
+            window.addEventListener('pasada:auth-expired', expired);
+            const removeItem = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+                throw new Error('storage blocked');
+            });
+
+            expect(() => clearAuthAndRedirect()).not.toThrow();
+            expect(expired).toHaveBeenCalledTimes(1);
+
+            removeItem.mockRestore();
             window.removeEventListener('pasada:auth-expired', expired);
         });
 

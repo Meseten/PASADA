@@ -10,6 +10,11 @@ export default defineConfig({
     setupFiles: "./src/test/setup.ts",
     // e2e/ holds Playwright specs run by `npx playwright test`, not vitest.
     exclude: [...configDefaults.exclude, "e2e/**"],
+    // These are full page renders with user-event sequences, not pure unit
+    // functions. The 5 s default repeatedly expired on a loaded development
+    // machine while every assertion was passing; 15 s keeps a hang bounded
+    // without turning a slow render into a false failure.
+    testTimeout: 15000,
   },
   resolve: {
     alias: {

@@ -5,8 +5,9 @@
 // See e2e/support/servers.ts for how that stack is booted, and why this is
 // the faithful way to test a Tauri desktop app on Linux AND Windows.
 //
-// The four flows below are the ones the audit flagged as untested. They are
-// pure frontend<->backend HTTP, so they exercise identical code on both OSes.
+// The five flows below cover login, search, renewal, account switch and the
+// backup banner's dismiss behaviour. They are pure frontend<->backend HTTP, so
+// they exercise identical code on both OSes.
 // The only things NOT covered here are the thin Rust shell commands (updater,
 // PDF print fallback, native context menu); those are covered by cargo check
 // plus manual release testing (see docs/TESTING_ON_LINUX.md).
@@ -43,39 +44,42 @@ async function authedPut(request: APIRequestContext, token: string, path: string
   return request.put(`${API}${path}`, { data, headers: { Authorization: `Bearer ${token}` } });
 }
 
-// Seed a fresh office over the real API: promote the first account to Admin
-// via bootstrap, create a Clerk (the deactivation target), and one operator to
-// renew. This mirrors what the UI does, just without the clicks, so the flows
-// under test start from a realistic, deterministic state.
+// Seed the shared office over the real API. All spec files run against one
+// backend data dir and whichever file runs first owns the signup, so this is
+// idempotent: sign up only when the office is empty, otherwise sign in with
+// the same Admin identity the other specs use. Seeded rows that already exist
+// are accepted as-is.
 async function seedOffice(request: APIRequestContext) {
-  // First account via signup (open only while the office has no account).
   const signup = await request.post(`${API}/signup`, {
     data: {
       first_name: ADMIN.first, last_name: ADMIN.last, username: ADMIN.user,
       password: ADMIN.pass, password_confirm: ADMIN.pass, role: 'Clerk',
     },
   });
-  expect(signup.ok(), 'first-run signup should succeed on a fresh office').toBeTruthy();
 
   const adminToken = await loginViaApi(request, ADMIN.user, ADMIN.pass);
-
-  // Promote the first account to the office Admin (first-run bootstrap).
-  const bootstrap = await authedPost(request, adminToken, '/admin/bootstrap', { password: ADMIN.pass });
-  expect(bootstrap.ok(), 'bootstrap should promote the first account to Admin').toBeTruthy();
+  if (signup.ok()) {
+    // Promote the first account to the office Admin (first-run bootstrap).
+    const bootstrap = await authedPost(request, adminToken, '/admin/bootstrap', { password: ADMIN.pass });
+    expect(bootstrap.ok(), 'bootstrap should promote the first account to Admin').toBeTruthy();
+  } else {
+    expect([400, 403], `signup should either work or report existing accounts (got ${signup.status()})`).toContain(signup.status());
+  }
 
   // A Clerk, used as the deactivation target in the account-switch flow.
   const mkClerk = await authedPost(request, adminToken, '/users', {
     first_name: CLERK.first, last_name: CLERK.last, username: CLERK.user,
     password: CLERK.pass, password_confirm: CLERK.pass, role: 'Clerk',
   });
-  expect(mkClerk.ok(), 'creating the Clerk should succeed').toBeTruthy();
+  expect([200, 400, 409], `creating the Clerk should succeed or already exist (got ${mkClerk.status()})`).toContain(mkClerk.status());
 
-  // One operator on BATODA for the renewal flow to edit.
+  // One operator on BATODA for the renewal flow to edit. A duplicate plate
+  // from a second Playwright project is fine because the row already exists.
   const mkOperator = await authedPost(request, adminToken, '/api/operators', {
     operator_name: OPERATOR, route: ROUTE, address: 'E2E TEST ROAD',
     make: 'HONDA', plate_no: '2026-9999', motor_no: 'E2E-MOTOR', chassis_no: 'E2E-CHASSIS',
   });
-  expect(mkOperator.ok(), 'seeding the renewal-target operator should succeed').toBeTruthy();
+  expect([200, 400, 409], `seeding the renewal-target operator should succeed or already exist (got ${mkOperator.status()})`).toContain(mkOperator.status());
 
   return adminToken;
 }
@@ -152,6 +156,28 @@ test.describe('PASADA core flows (real desktop stack)', () => {
     );
     expect(renewed, 'renewed operator should still exist').toBeTruthy();
     expect(String(renewed!.valid_until)).toContain(nextYear);
+  });
+
+  test('FLOW 5 — backup banner: the X dismisses it and it stays gone across pages', async ({ page }) => {
+    await loginViaUi(page, ADMIN.user, ADMIN.pass);
+
+    // A fresh E2E data dir has no backup, so the dashboard shows the reminder.
+    const dismiss = page.getByRole('button', { name: 'Dismiss backup warning' });
+    await expect(dismiss).toBeVisible({ timeout: 30000 });
+    await dismiss.click();
+    await expect(dismiss).toBeHidden();
+    await expect(page.getByText('Backup reminder snoozed for 7 days')).toBeVisible();
+
+    // No backup file means a snooze with a timestamp, not a permanent hide.
+    const stored = await page.evaluate(() => localStorage.getItem('pasada_backup_banner_dismissed'));
+    const dismissal = JSON.parse(stored || '{}');
+    expect(dismissal.episode).toBe('none');
+    expect(typeof dismissal.at).toBe('number');
+
+    // Leave and come back: the dismissal is per backup episode, not per mount.
+    await page.goto('/search');
+    await page.goto('/dashboard');
+    await expect(page.locator('[role="alert"]', { hasText: 'registry backup' })).toBeHidden();
   });
 
   test('FLOW 4 — account switch: Admin deactivates the Clerk with a reason; sign-in is refused', async ({ page }) => {

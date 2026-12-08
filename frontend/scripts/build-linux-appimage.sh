@@ -27,6 +27,20 @@ CACHE="$HOME/.cache/tauri"
 VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
 OUTPUT="$BUNDLE/PASADA_${VERSION}_amd64.AppImage"
 
+# THE SIDECAR IS A RESOURCE, NOT A TAURI OUTPUT. Tauri copies whatever sits in
+# src-tauri/backend/, so a local build used to package the previous backend
+# while the frontend was fresh. Rebuild the PyInstaller ONEDIR first and copy
+# it in, then every AppImage contains the engine from this source tree. Set
+# SKIP_BACKEND_REBUILD=1 only when a caller has just built and copied it.
+if [ "${SKIP_BACKEND_REBUILD:-}" != "1" ]; then
+  BACKEND="$(cd .. && pwd)/backend"
+  # `python -m PyInstaller`, not the pyinstaller shim: a copied/moved venv
+  # can leave the shim's shebang pointing at an old absolute path.
+  (cd "$BACKEND" && venv/bin/python -m PyInstaller --clean --noconfirm pasada-backend.spec)
+  rm -rf src-tauri/backend/*
+  cp -r "$BACKEND/dist/pasada-backend/." src-tauri/backend/
+fi
+
 # The frontend, then the Rust shell. The bundle step is expected to fail at
 # its last stage on this machine, so that failure is tolerated. Any other
 # failure is not: a stale AppDir left by an earlier run would package old

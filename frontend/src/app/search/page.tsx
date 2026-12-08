@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Search, ArchiveX, Loader2, CheckCircle, XCircle, AlertCircle, Globe, Edit, Printer, History, Eye, Trash2, Shield, FileText, CheckCircle2, X, Download, Undo2 } from "lucide-react"
+import { Search, SearchX, ArchiveX, Loader2, CheckCircle, XCircle, AlertCircle, Globe, Edit, Printer, History, Eye, Trash2, Shield, FileText, CheckCircle2, X, Download, Undo2 } from "lucide-react"
 import { API_URL, fetchWithAuth } from "@/lib/api"
 import { loadJson } from "@/lib/load"
 import { readSavePreview } from "@/lib/record-prefs"
@@ -598,7 +598,9 @@ function GlobalSearchClient() {
                   <TableRow>
                     <TableCell colSpan={6} className="h-[400px] text-center text-muted-foreground font-medium">
                       <div className="flex flex-col items-center justify-center">
-                        <ArchiveX className="h-12 w-12 mb-3 opacity-20" />
+                        {deferredSearch
+                          ? <SearchX className="h-12 w-12 mb-3 opacity-20" />
+                          : <Search className="h-12 w-12 mb-3 opacity-20" />}
                         {deferredSearch
                           ? "No global matches found for this search."
                           : "Type a name, SBN, plate, motor or route to search every TODA line."}
