@@ -145,12 +145,22 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Releasing PASADA v$VERSION"
 
-      - name: Write version into tauri.conf.json, Cargo.toml, APP_VERSION
+      # A tag push must already agree with the repo, because the build jobs
+      # check out the tag and never see anything this job writes.
+      - name: Check tag version matches the repo (tag pushes)
+        if: steps.version.outputs.mode == 'tag'
+        shell: bash
+        run: node frontend/scripts/check-versions.mjs
+
+      - name: Write version into all four files
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
+          # version.txt is the source of truth and check-versions.mjs reads it,
+          # so it must be written here, before the check runs.
+          echo "$VERSION" > .github/version.txt
           node -e "const fs=require('fs');const p='frontend/src-tauri/tauri.conf.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.version=process.env.VERSION;fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n')"
           sed -i "s/^version = \"[^\"]*\"/version = \"$VERSION\"/" frontend/src-tauri/Cargo.toml
           python3 - <<'PY'
@@ -172,7 +182,6 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          echo "$VERSION" > .github/version.txt
           git add .github/version.txt frontend/src-tauri/tauri.conf.json frontend/src-tauri/Cargo.toml frontend/src/app/settings/page.tsx
           git commit -m "chore: release v$VERSION [skip ci]"
           git tag "v$VERSION"
