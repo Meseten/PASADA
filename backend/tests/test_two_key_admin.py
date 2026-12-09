@@ -41,6 +41,11 @@ def override_get_db():
 
 @pytest.fixture
 def client():
+    # Close pooled connections before replacing the file. A pool that still
+    # holds the deleted inode makes the next create_all fail with
+    # "sqlite3.OperationalError: disk I/O error" when another module (for
+    # example test_pin_pairing_api) reuses this fixture later in the run.
+    engine.dispose()
     if os.path.exists(TEST_DB_PATH):
         try:
             os.remove(TEST_DB_PATH)

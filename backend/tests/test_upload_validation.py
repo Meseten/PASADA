@@ -1,6 +1,5 @@
 import sys
 import os
-import shutil
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import io
@@ -15,10 +14,13 @@ from database import Base, User
 
 TEST_DB_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "test_upload.db"))
 # upload_database_file opens its own SessionLocal (app DB, not the injected
-# dependency), so point the whole app at a scratch data dir — never the office
-# database on this machine.
-os.environ["PASADA_DATA_DIR"] = os.path.join("/tmp", f"pasada-upload-test-{os.getpid()}")
+# dependency), so the whole app must use a scratch data dir, never the office
+# database on this machine. conftest.py sets PASADA_DATA_DIR for the whole run
+# before any test module imports database; setting it here would be too late.
 import database
+# The upload test's own scratch folder. It is deleted by the run-level owner
+# (conftest.py), never by this module.
+UPLOAD_TEST_DIR = database.NEW_BASE_DIR
 engine = create_engine(f"sqlite:///{TEST_DB_PATH}", connect_args={"check_same_thread": False, "timeout": 30})
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
@@ -52,7 +54,11 @@ def teardown_module(module):
     engine.dispose()
     if os.path.exists(TEST_DB_PATH):
         os.remove(TEST_DB_PATH)
-    shutil.rmtree(database.NEW_BASE_DIR, ignore_errors=True)
+    # Do NOT delete database.NEW_BASE_DIR here. When this module imported
+    # "database" after another test module, NEW_BASE_DIR was the REAL data
+    # folder of this computer, so this line erased the office database. The
+    # test exports its own scratch dir (see UPLOAD_TEST_DIR below); deleting
+    # it is that owner's job, not the app's.
 
 
 def get_token():
