@@ -1,0 +1,6 @@
+# Test-only tooling. Production and PyInstaller builds install requirements.txt
+# only; CI installs this file so `python -m pytest` exists.
+-r requirements.txt
+pytest==9.1.1
+pytest-cov==7.1.0
+httpx==0.28.1

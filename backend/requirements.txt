@@ -1,34 +1,38 @@
-fastapi
-uvicorn
-sqlalchemy
-pandas
-openpyxl
-python-docx
-passlib
+# Pinned on purpose. The release workflow installs this file and runs the test
+# suite, so an unpinned dependency that publishes a new release can turn a green
+# build red without a single line of our code changing (this happened before:
+# a fresh resolve pulled a pytest-free environment and CI failed).
+fastapi==0.136.1
+uvicorn==0.46.0
+sqlalchemy==2.0.49
+pandas==3.0.3
+openpyxl==3.1.5
+python-docx==1.2.0
+passlib==1.7.4
 # bcrypt 4.0.1 still works with passlib AND ships Windows wheels for Python 3.12
 # (3.2.0 has no Windows wheels and would fail the cloud build)
 bcrypt==4.0.1
-pydantic
+pydantic==2.13.4
 # python-multipart below 0.0.18 accepted an unbounded multipart boundary
 # (CVE-2024-53981), letting one request exhaust memory.
-python-multipart>=0.0.20
-requests
-scikit-learn
-pytz
+python-multipart==0.0.27
+requests==2.33.1
+scikit-learn==1.8.0
+pytz==2026.2
 # python-jose below 3.4.0 accepted a token whose signature header names a
 # key type the caller controls (CVE-2024-33663) and could be stalled by a
 # huge JWE header (CVE-2024-33664). Both are fixed in 3.4.0.
-python-jose[cryptography]>=3.5.0
+python-jose[cryptography]==3.5.0
 # Starlette below 0.40.0 read an unbounded multipart boundary from
 # multipart/form-data, which is exactly what the upload endpoints accept
 # (CVE-2024-47874). FastAPI pulls Starlette in, so the floor is stated
 # here instead of being left to chance.
-starlette>=0.40.0
-platformdirs
+starlette==1.0.0
+platformdirs==4.11.0
 # pypdf below 3.17.0 looped forever on a malformed cross-reference table
 # (CVE-2023-36464). Uploaded PDFs are parsed on this path.
-pypdf>=6.18.1
-psutil
-numpy<2
+pypdf==6.18.1
+psutil==7.2.2
+numpy==1.26.4
 pyinstaller==6.20.0
-pywin32; sys_platform == "win32"
+pywin32==311; sys_platform == "win32"

@@ -290,6 +290,17 @@ def ensure_schema_upgrades(engine):
                         default_clause = "" if column.nullable else f" DEFAULT {default_val}"
                         conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {column.name} {sql_type}{default_clause}"))
 
+        # is_deleted was added as a nullable column, so every row that existed
+        # before the upgrade reads NULL. The read paths ask for
+        # "is_deleted == False", and SQL never matches NULL with = 0, so the
+        # office database showed 0 records on every page even though the rows
+        # were present. NULL here means "never deleted", so normalize it to 0.
+        # Idempotent: after the first run the WHERE clause matches no rows.
+        if "franchise_records" in existing_tables:
+            conn.execute(text(
+                "UPDATE franchise_records SET is_deleted = 0 WHERE is_deleted IS NULL"
+            ))
+
 ensure_schema_upgrades(engine)
 
 # Keep BASE_DIR pointing to the new cross-platform directory for backups, etc.
