@@ -365,6 +365,11 @@ jobs:
               curl -fsSL -o "$PLUGIN" https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage
               chmod +x "$PLUGIN"
             fi
+            # appimagetool refuses an AppRun without read/execute for group
+            # and others. The extracted AppRun arrives as 0770 on a runner, so
+            # widen every mode in the AppDir before packaging.
+            chmod -R a+rX "$APPDIR"
+            chmod a+rx "$APPDIR/AppRun"
             # linuxdeploy writes "Icon=app" into the desktop file.
             cp -f "$APPDIR/PASADA.png" "$APPDIR/app.png"
             ARCH=x86_64 OUTPUT="$BUNDLE/PASADA_${VERSION}_amd64.AppImage" \
