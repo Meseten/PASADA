@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "0.82.18"
+version = "0.82.19"
 description = "PASADA Municipal Franchise Registry System"
 authors = ["PASADA"]
 license = "MIT"
