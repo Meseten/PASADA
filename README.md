@@ -54,7 +54,7 @@ PASADA uses a sidecar pattern: the interface is a Tauri 2 desktop app (Next.js f
 | **Import Records** | Bulk upload of Excel masterlists with deduplication and error logs |
 | **Inactive Operators** | Archive of slots revoked after 2+ years of non-renewal, still printable |
 | **Activity History** | Application-level audit trail of every change: who, what, when, on which route |
-| **My Requests** (`/requests`) | Your own approval requests and their decisions. A Clerk sees only their own filings; an Admin sees the whole queue in the Admin Console |
+| **My Requests** (`/requests`) | Your own approval requests and their decisions. A Clerk sees only their own filings. An Admin does not get this link and works the whole queue in the Admin Console |
 | **Admin Console** (`/admin`) | Approvals, diagnostics, office accounts, and template replacement. A template upload is refused, with the previous file untouched, when its required placeholders are missing |
 | **Settings** | Signatory name, saving behavior, PIN, recovery questions, backups, updates, connections |
 
@@ -104,7 +104,7 @@ SBN stands for **Sangguniang Bayan Number**: the franchise number the municipal 
 
 - **General**: MTOP signatory name (printed on certificates and summaries), save-preview behavior, auto-date on Change Motor (off by default — clerks opt in; renewals always set the date).
 - **Backups**: set a backup password to encrypt every archive (AES-256-GCM, PBKDF2-SHA256) as a `.psdb` file; **Download backup now** writes one, **Verify newest backup** opens it and counts the records inside, and earlier passwords stay stored so an archive made before a password change still restores. Without a password the archive is a plain `.zip`. Archives live outside the app folder; the key file `backup_passphrase.key` must be copied to the USB drive beside them.
-- **Security**: Quick PIN (hash-only on device), three recovery questions with custom slots.
+- **Security**: Quick PIN (hash-only on device), idle lock time (None, 5 minutes or 30 minutes), three recovery questions with custom slots.
 - **Connections**: this computer's IP, sync port 43888, connected peers with their names, sharing status, key-share status (fingerprint), Sync now, Test computers now, and the manual **Pair a computer / Join by PIN** panel for offices where the automatic handshake cannot run.
 - **App Updates and Guide**: version, update check, install preference, check schedule, signature guarantee, tutorial replay.
 
@@ -188,8 +188,8 @@ PASADA is a desktop app for a government office, so its security assumptions are
 - **Wrong-password lockout:** 5 failed attempts lock the account for 15 minutes, and the lock survives a restart. If the office "tried everything," the lockout is usually what they are hitting — wait it out or have the Admin reset the password.
 - **Roles never flip between computers (2026-10-24):** every role, password, and deactivation change carries a timestamp, and a peer can only overwrite an account when its change is newer — an old-engine neighbour can no longer turn your Admin into a Clerk (or vice versa). Sign-in stamps max-merge so "Last seen" matches everywhere.
 - **Records are one row per SBN (2026-10-24):** a synced record whose SBN already exists here updates the existing row instead of stacking a second one, and keeps this machine's row id so History and approval tickets stay linked.
-- **Role changes are a table action:** an Admin changes any other account's role Admin⇄Clerk straight in Manage Office Accounts (self-change is refused; the last active Admin cannot be demoted). It syncs within seconds and is audit-logged as `CHANGE_ROLE`.
-- **The Quick PIN** is stored only as a SHA-256 hash on the device. After five minutes without keyboard, mouse, touch, or scroll, the window locks to the PIN. With no PIN saved, the session signs out and asks for the password. The audit log records who changed what, when.
+- **Role changes are a table action:** an Admin changes any other account's role among Admin, Clerk and Viewer straight in Manage Office Accounts (self-change is refused; the last active Admin cannot be demoted). A Viewer can read every page but cannot change a record. It syncs within seconds and is audit-logged as `CHANGE_ROLE`.
+- **The Quick PIN** is stored only as a SHA-256 hash on the device. It never signs you out: after the idle lock time chosen in Settings (None, 5 minutes or 30 minutes), the window locks to the PIN until you enter it. With no PIN saved, or with None chosen, the window stays open. The audit log records who changed what, when.
 - **Updates are signed:** the Tauri updater verifies the release signature before installing anything.
 
 See `docs/THREAT_MODEL.md` for the full analysis, `docs/ISO25010_COMPLIANCE.md` for the quality-characteristic mapping, and `AUDIT.md` for the audit history.

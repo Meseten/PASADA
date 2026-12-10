@@ -140,7 +140,7 @@ function buildSteps(): DriveStep[] {
       popover: {
         title: "Route Distribution",
         description:
-          "Each bar is one TODA line: green is active operators, grey is unrenewed or vacant. Hover a bar for exact numbers. The Renewal Summary button beside the title prints or downloads the official document.",
+          "Each bar is one TODA line: green is active operators, grey is unrenewed or vacant. Hover a bar for exact numbers.",
       },
     },
     {
@@ -199,7 +199,7 @@ function buildSteps(): DriveStep[] {
       popover: {
         title: "Settings",
         description:
-          "Backups, your sign-in details, the Quick PIN lock, and connections between computers all live here.",
+          "Backups, your sign-in details, the Quick PIN and its idle lock time (None, 5 or 30 minutes), and connections between computers all live here.",
       },
     },
     {

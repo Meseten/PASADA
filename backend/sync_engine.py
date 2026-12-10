@@ -1662,7 +1662,7 @@ def _merge_incoming_users(db, incoming_users):
         if peer_wins:
             # LAST-ADMIN STOP: a merge must never demote this office's only
             # active Admin — that would lock everyone out of Manage Accounts.
-            if (incoming_role == 'Clerk' and existing_user.role == 'Admin'
+            if (incoming_role in ('Clerk', 'Viewer') and existing_user.role == 'Admin'
                     and not bool(existing_user.is_deactivated)
                     and _active_admin_count(db, exclude=existing_user.username) == 0):
                 _log_sync_throttled(
@@ -1675,9 +1675,11 @@ def _merge_incoming_users(db, incoming_users):
                 # A password change made on the owning machine arrives with a
                 # newer timestamp: adopt it so the account stays usable here.
                 existing_user.password_hash = incoming_hash
-            if incoming_role in ('Admin', 'Clerk') and existing_user.role != incoming_role:
+            if incoming_role in ('Admin', 'Clerk', 'Viewer') and existing_user.role != incoming_role:
                 # Adopt a newer role (promotion, bootstrap, or demotion made
                 # on a peer) — but only because the timestamp proves peer_wins.
+                # Viewer is included: without it a read-only account created
+                # on one computer kept an older role on the other.
                 existing_user.role = incoming_role
             if bool(existing_user.is_deactivated) != incoming_flag:
                 existing_user.is_deactivated = incoming_flag

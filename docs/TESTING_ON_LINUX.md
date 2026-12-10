@@ -81,7 +81,7 @@ December 8, 2026; the current values and the executed results are listed in
 `CURRENT_STATE.md` and `docs/TESTING_AUDIT.md`.
 
 ```bash
-# Backend: 247 collected tests across 23 files (endpoints, PIN pairing, sync
+# Backend: 250 collected tests across 23 files (endpoints, PIN pairing, sync
 # security, business logic, uploads, performance incl. 50k scale, backup
 # restore, protocol version, migration, restore flow). The two performance
 # tests are timing budgets: on a loaded machine they can miss (measured 0.454s
@@ -300,7 +300,7 @@ previous engine.
 
 `e2e/packaged-smoke.spec.ts` covers the four surfaces that only exist once the
 app is assembled: Settings writing the shared record preferences, a TODA line
-listing its records, the Summary dialog, and the update card. Give it the
+listing its records, the Dashboard summary preview, and the update card. Give it the
 bundled binary and it talks to that executable instead of `uvicorn`, so a
 missing hidden import or bundled template fails here:
 
@@ -345,7 +345,7 @@ the login screen instead of a black window. `scrot` and ImageMagick are not
 installed on this machine, ffmpeg is. The `pasada-backend` inside the AppImage
 hashes to the same file PyInstaller just produced, which is how you know the
 packaged engine is the new one. Nothing there clicks buttons, so Settings, a
-TODA line, the Summary dialog and the update card inside the real Tauri window
+TODA line, the Dashboard summary preview and the update card inside the real Tauri window
 stay a manual check; the smoke above proves the same code and the same engine
 over the browser engines instead.
 

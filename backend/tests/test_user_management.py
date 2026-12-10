@@ -963,6 +963,40 @@ def test_clerk_can_still_create_records(viewer_client):
     assert res.status_code == 200, res.text
 
 
+def test_admin_can_create_a_viewer_and_list_it_as_viewer(viewer_client):
+    # REGRESSION: the accounts table listed only Admin and Clerk, so a Viewer
+    # row showed "Admin" in its role box and the role could not be changed to
+    # Viewer. The API must store and report the role unchanged.
+    import uuid
+    admin_headers, _ = _make_viewer_fixtures(viewer_client)
+    name = uuid.uuid4().hex[:6].upper()
+    res = viewer_client.post("/users", headers=admin_headers, json={
+        "first_name": "READ", "last_name": name,
+        "username": f"READER {name}", "password": "readpass123",
+        "password_confirm": "readpass123", "role": "Viewer",
+    })
+    assert res.status_code == 200, res.text
+    rows = {u["username"]: u["role"] for u in viewer_client.get("/users", headers=admin_headers).json()}
+    assert rows[f"READER {name}"] == "Viewer"
+
+
+def test_admin_can_change_a_clerk_to_viewer_and_back(viewer_client):
+    import uuid
+    admin_headers, _ = _make_viewer_fixtures(viewer_client)
+    name = uuid.uuid4().hex[:6].upper()
+    db = ViewerSessionLocal()
+    db.add(User(first_name="TEMP", last_name=name, username=f"TEMP {name}",
+                password_hash=pwd_context.hash("temppass123"), role="Clerk"))
+    db.commit()
+    db.close()
+    res = viewer_client.put("/users/set-role", headers=admin_headers,
+                            json={"username": f"TEMP {name}", "role": "Viewer"})
+    assert res.status_code == 200, res.text
+    res = viewer_client.put("/users/set-role", headers=admin_headers,
+                            json={"username": f"TEMP {name}", "role": "Clerk"})
+    assert res.status_code == 200, res.text
+
+
 def test_password_change_revokes_every_old_token(client):
     # SECURITY: a session token is tied to the password hash it was issued
     # with. Before, a stolen 30-day token kept working after a password reset.

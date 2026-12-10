@@ -161,29 +161,32 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   const isNetworkOnline = useOnlineStatus()
   const sessionToken = useStoredString(["token", "pasada_token"], "")[0]
   const savedPin = useStoredString(["pasada_pin"], "")[0]
+  // IDLE LOCK TIME: chosen in Settings (None / 5 / 30 minutes). Saved per
+  // computer, so one office PC can stay open while another locks.
+  const [idleLockSetting] = useStoredString(["pasada_idle_lock"], "5")
+  const idleLockMinutes = idleLockSetting === "none" ? 0 : idleLockSetting === "30" ? 30 : 5
   const [pinUnlocked, setPinUnlocked] = useSessionFlag("pasada_pin_unlocked")
   // PIN LOCK: a saved PIN locks the window until it is entered, and an
-  // unlocked session (this window) keeps it open.
+  // unlocked session (this window) keeps it open. See idleLockMinutes below
+  // for when the idle timer locks it.
   const isLocked = sessionToken !== "" && savedPin !== "" && !pinUnlocked
   const showAdminSetup = adminSetupNeeded && sessionToken !== "" && userRole !== "Admin"
 
   // IDLE LOCK: an unattended signed-in window is the easiest way into the
-  // registry. Five minutes without keyboard, mouse, touch, or scroll locks
-  // the PIN overlay when a PIN is saved, and signs the session out when one
-  // is not. The timer is local; it does not change the server session, so an
-  // unlock keeps the current work open.
+  // registry. After the time chosen in Settings (None, 5 or 30 minutes)
+  // without keyboard, mouse, touch, or scroll, the PIN overlay covers the
+  // window when a PIN is saved. With no PIN, or with None chosen, it does
+  // nothing: the session stays signed in, so an idle office computer is not
+  // thrown back to the login screen. The timer is local and never touches
+  // the server session.
   useEffect(() => {
-    if (isAuthPage || !sessionToken || isLocked) return
-    const AUTO_LOCK_MS = 5 * 60 * 1000
+    if (isAuthPage || !sessionToken || isLocked || idleLockMinutes === 0) return
+    const AUTO_LOCK_MS = idleLockMinutes * 60 * 1000
     let timer: ReturnType<typeof setTimeout> | null = null
     const arm = () => {
       if (timer) clearTimeout(timer)
       timer = setTimeout(() => {
-        if (savedPin) {
-          setPinUnlocked(false)
-        } else {
-          clearAuthAndRedirect()
-        }
+        if (savedPin) setPinUnlocked(false)
       }, AUTO_LOCK_MS)
     }
     const events = ["mousedown", "mousemove", "keydown", "touchstart", "scroll", "wheel"] as const
@@ -193,7 +196,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       if (timer) clearTimeout(timer)
       events.forEach((name) => window.removeEventListener(name, arm))
     }
-  }, [isAuthPage, sessionToken, savedPin, isLocked, setPinUnlocked])
+  }, [isAuthPage, sessionToken, savedPin, isLocked, setPinUnlocked, idleLockMinutes])
 
   // Set once the account name is known: the LAN broadcast name IS the
   // account name, so other computers show WHO uses this machine, not a
@@ -707,9 +710,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                   </Link>
                   {/* MY REQUESTS: a clerk files restore/delete asks but used to
                       have no way to see whether the Admin acted on them. */}
+                  {userRole !== "Admin" && (
                   <Link prefetch={false} href="/requests" aria-current={normPath === '/requests' ? 'page' : undefined} className={`flex items-center rounded-md px-3 py-2 text-sm font-bold transition-colors ${normPath === '/requests' ? 'bg-blue-100/70 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 border-l-4 border-blue-600 shadow-sm' : 'text-slate-700 dark:text-slate-300 hover:bg-accent hover:text-slate-900 dark:hover:text-white'}`}>
                     <Clock className="mr-2 h-4 w-4" /> My Requests
                   </Link>
+                  )}
                   <Link prefetch={false} href="/import" aria-current={normPath === '/import' ? 'page' : undefined} className={`flex items-center rounded-md px-3 py-2 text-sm font-bold transition-colors ${normPath === '/import' ? 'bg-blue-100/70 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 border-l-4 border-blue-600 shadow-sm' : 'text-slate-700 dark:text-slate-300 hover:bg-accent hover:text-slate-900 dark:hover:text-white'}`}>
                     <UploadCloud className="mr-2 h-4 w-4" /> Import Records
                   </Link>
@@ -819,7 +824,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                   edge must never create a sideways scrollbar on the page.
                   Table scrolling still works: tables scroll inside their own
                   overflow-x-auto wrappers. */}
-              <main key={reloadTick} className="flex-1 overflow-y-auto overflow-x-clip bg-background/95">
+              <main key={reloadTick} className="flex-1 min-w-0 overflow-y-auto overflow-x-clip bg-background/95">
                 {children}
               </main>
             </div>

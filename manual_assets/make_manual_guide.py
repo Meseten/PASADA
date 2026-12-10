@@ -265,14 +265,15 @@ def build():
         ("4", "Working with Records", "Add, edit, renew, delete, restore, print, export"),
         ("5", "Search and Activity History", "Finding anything, and the record of every change"),
         ("6", "Inactive Operators and Importing", "The archive, and bringing records in from files"),
-        ("7", "Settings", "Office details, preferences, PIN, backups, updates"),
+        ("7", "Settings", "Office details, preferences, PIN and idle lock, backups, updates"),
         ("8", "The Admin Console", "Every admin tool explained: approvals, accounts, templates, health"),
         ("9", "The Two-Key Rule", "How approval tickets protect the registry"),
         ("10", "Connecting Computers (Sync)", "How office computers share one registry"),
         ("11", "If You Are the Admin", "What changes when you become admin, and what stays the same"),
-        ("12", "Troubleshooting", "17 common problems, each with exact fix steps"),
+        ("12", "Troubleshooting", "24 common problems, each with exact fix steps"),
         ("13", "Quick Reference Card", "One page to print and keep beside the computer"),
         ("14", "Setting Up the Second Office Computer", "Install on PC 2, sign in as Viewer, connect, verify sync end to end"),
+        ("15", "Frequently Asked Questions", "Short answers to the questions offices ask most"),
     ]
     data_table(doc,
         ["Chapter", "Title", "What it covers"],
@@ -283,6 +284,13 @@ def build():
     h1(doc, "Chapter 1 — Getting Started")
     h2(doc, "What PASADA does")
     para(doc, "PASADA is the office's franchise registry. It replaces paper folders and scattered spreadsheets with one program that every computer in the office can use at the same time. It remembers all operators, warns about franchises that were not renewed, prints the certificates and summaries the office issues, and keeps a history of who changed what. Nothing leaves the office: the program works fully without internet.")
+    h2(doc, "What you need before you start")
+    bullets(doc, [
+        "A Windows computer for each desk that works on records. One computer is the first, the others join it (Chapter 14).",
+        "The PASADA installer file. It carries everything: the window and the engine that keeps the records.",
+        "Your full name and password, given by the office admin. New accounts are created by the admin, not by you.",
+        "No internet connection is required. Internet is needed only when PASADA itself gets an update.",
+    ])
     h2(doc, "Opening the program")
     steps(doc, [
         "Open PASADA from the desktop shortcut or the Start menu.",
@@ -300,11 +308,12 @@ def build():
     ])
     warn(doc, "Five wrong password attempts lock the account for 15 minutes. This protects the records. Wait it out, or ask the admin to reset your password.")
     h2(doc, "The main screen")
-    para(doc, "Everything lives in one window. The left side is the sidebar. From top to bottom: the PASADA name and theme button, your name and role, five page links (Dashboard, Activity History, Import Records, Inactive Operators, Settings), the search box, the list of TODA lines, the connection status, and the Log out button. The right side shows the page you opened.")
+    para(doc, "Everything lives in one window. The left side is the sidebar. From top to bottom: the PASADA name and theme button, your name and role, five page links (Dashboard, Activity History, Import Records, Inactive Operators, Settings), the search box, the list of TODA lines, the connection status, and the Log out button. The right side shows the page you opened. A Clerk also sees My Requests, which lists the big changes they asked an admin to approve. An Admin does not see that link, because the whole queue waits in the Admin Console.")
     h2(doc, "Light and dark mode")
     para(doc, "Click the sun or moon button at the top of the sidebar. The whole program switches between light and dark. PASADA remembers your choice on this computer, so the next person to sign in here sees your choice.")
     h2(doc, "Logging out, and the quick PIN")
-    para(doc, "Click Log out when you leave your desk. You can also set a 4-digit PIN in Settings. With a PIN set, stepping away locks the screen, and coming back asks for the PIN instead of your full password. Same protection, less typing.")
+    para(doc, "Click Log out when you leave your desk. You can also set a 4-digit PIN in Settings > Security. With a PIN set, the screen covers itself after the idle time you choose, and coming back asks for the PIN instead of your full password. Same protection, less typing.")
+    para(doc, "The idle time is a setting: None, 5 minutes, or 30 minutes. Five minutes is the default. Choose None when the desk is busy and nobody wants the screen to cover itself. An office computer is never signed out by itself; only the cover appears.")
 
     # ================= CH 2 =================
     h1(doc, "Chapter 2 — Accounts, Passwords, and Security")
@@ -321,6 +330,14 @@ def build():
     ])
     h2(doc, "Security questions: your spare key")
     para(doc, "PASADA asks three personal questions, for example your mother's maiden name or the street you grew up on. Answer them truthfully and remember the answers. They are your way back in if you ever forget your password. The answers are stored in secret form. Nobody, not even the admin, can read them. You can set or change your questions in Settings.")
+    h2(doc, "Changing your own password")
+    steps(doc, [
+        "Open Settings, then the Security tab.",
+        "Find the Change Password box on the left.",
+        "Type the new password, 8 characters or more, and click Update Password.",
+        "Sign in again with the new password on your next sign-in. The old one stops working at once, on every computer.",
+    ])
+    note_box(doc, "NOTE:", "The admin can also reset your password from Manage Office Accounts. A reset also clears a login lockout, so it is the fastest fix when someone is locked out and in a hurry.")
     h2(doc, "If you forget your password")
     steps(doc, [
         "On the log-in screen, click Forgot Password?",
@@ -508,8 +525,10 @@ def build():
             ("Auto-date for Change Motor", "Changing a motor number also updates the motor date automatically."),
         ],
         caption="Everyday preferences.")
-    h2(doc, "Security PIN")
-    para(doc, "Set a 4-digit PIN. PASADA then locks the screen when you step away, and the PIN unlocks it without typing your full password. The PIN is stored only on this computer, in secret form, and the change is written to the Activity History.")
+    h2(doc, "Security PIN and the idle lock")
+    para(doc, "Set a 4-digit PIN. PASADA then covers the screen when the window sits idle, and the PIN unlocks it without typing your full password. The PIN is stored only on this computer, in secret form, and the change is written to the Activity History.")
+    para(doc, "Right below it, Idle lock chooses how long the window waits: None, 5 minutes, or 30 minutes. Five minutes is the default. The setting is saved on this computer only, so one PC can cover itself while another stays open. PASADA never signs anyone out by itself: with None chosen, or with no PIN set, the window simply stays open.")
+    figure(doc, "14_security.png", "Settings > Security: your password, the Quick PIN, and the Idle lock choice.")
     h2(doc, "Security: Manage Office Accounts (admin)")
     para(doc, "The admin creates accounts for new clerks here and resets forgotten passwords. Choose the account, type the new password, save. The new password works on every computer in the office. Creating an account and resetting a password both land in the Activity History.")
     h2(doc, "Deactivating an account (admin)")
@@ -535,7 +554,18 @@ def build():
     para(doc, "The key file is the only copy of the password PASADA keeps. Copy backup_passphrase.key to the USB drive beside the archives: a replacement computer has neither the key nor the registry. If the key file is damaged or missing while encrypted archives exist, the nightly job refuses to write an unprotected backup, shows a red warning in Settings, and retries every minute once the key is repaired, rather than waiting for the next night.")
     para(doc, "Verify newest backup opens the newest archive, checks its integrity, and counts the records inside. An archive nobody has opened is a hope, not a backup. Removing the password stops future encryption but keeps the saved passwords, so archives already encrypted still open and restore on this computer; a copy on a USB drive still needs the password it was made with.")
     h2(doc, "Updates")
-    para(doc, "PASADA checks for new versions automatically and shows a prompt when one is ready. Click Install. The updater verifies the release signature before installing anything. If the office has no internet, updates wait; the program keeps working fully offline.")
+    para(doc, "PASADA checks for new versions automatically and shows a prompt when one is ready. The updater verifies the release signature before installing anything, so a file that did not come from the official release page is refused. If the office has no internet, updates wait; the program keeps working fully offline.")
+    para(doc, "Three install choices are offered: Ask first, Install immediately, and Install when idle. Install when idle downloads and checks the file in the background, then waits for a few quiet minutes with no mouse or keyboard use before it restarts the app. Any movement resets that wait, so the update never interrupts someone typing. Choose Ask first for an office that wants to decide each time.")
+    data_table(doc,
+        ["Setting", "What it does"],
+        [
+            ("Check for Updates", "Looks for a new version now and shows what it found."),
+            ("Install preference", "Ask first, Install immediately, or Install when idle. Saved on this computer."),
+            ("Check schedule", "How often the app looks for a new version in the background."),
+            ("Version number", "What this computer runs. Compare it with the other office computers after an update."),
+        ],
+        caption="The update card in Settings.")
+    note_box(doc, "GOOD TO KNOW:", "Updates need internet for a moment, but records never do. If the office network is down, PASADA keeps working and catches up on the update later.")
 
     # ================= CH 8 =================
     h1(doc, "Chapter 8 — The Admin Console")
@@ -574,6 +604,7 @@ def build():
     h2(doc, "Administrative tab: accounts and templates")
     para(doc, "Office accounts: create an account by typing a first name, last name, password, and role. Reset a password by choosing the account and typing the new one. Both reach every computer in the office within seconds.")
     para(doc, "Changing a role: in the account table every row's Role column is a dropdown. Pick Clerk, Viewer, or Admin right there, confirm, and the change applies at once and syncs to every office computer within seconds. Two protections are built in: you cannot change the role of the account you are signed in with, and the office always keeps at least one active Admin, so a demotion that would remove the last admin is refused with a plain explanation. The Activity History records who changed whose role, from what to what (Chapter 9 explains what each role may do).")
+    figure(doc, "15_admin_accounts.png", "Administrative tab: create an account, reset a password, and change any role, Viewer included.")
     para(doc, "The account table under the forms lists every account with its role and status. Active means the account can sign in. Deactivated means it cannot, until an admin clicks Reactivate. The Deactivate button asks for confirmation first, and the button on your own row is disabled: no admin can switch off the account they are signed in with, which guarantees the office always keeps at least one working admin.")
     para(doc, "Document templates: the certificate (MTOP) and the TODA summary are Word files with placeholders like [SBN_NO] and [NAME]. When the LGU amends a form, upload the new .docx here. PASADA checks the file is readable and checks the placeholders that form needs (the certificate needs SBN_NO and NAME; the summary needs ROUTE_NAME and GRAND_TOTAL or TOTAL_TODA). If a required placeholder is missing, the upload is refused and the previous template stays in use. A good upload keeps the previous file as a .bak beside it and writes the upload to the audit log.")
     h2(doc, "Every admin power, in one list")
@@ -755,19 +786,19 @@ def build():
         "If an install is interrupted, run the app again; it finishes the update before opening.",
         "Compare the version number in Settings with the office's newest computer to know if you are behind.",
     ])
-    h2(doc, "13. An operator is under the wrong TODA line")
+    h2(doc, "14. An operator is under the wrong TODA line")
     steps(doc, [
         "Open the record with the pencil icon and check the route field.",
         "One operator in the wrong line: edit the record's route directly.",
         "A whole line needs re-arranging: that is a rename or route move, which follows the two-key rule.",
     ])
-    h2(doc, "14. A database was restored and something looks wrong")
+    h2(doc, "15. A database was restored and something looks wrong")
     steps(doc, [
         "Do not panic: the previous database copy is always kept before a restore.",
         "Compare dashboard totals with the Activity History exports you expect.",
         "Admin: restore an earlier backup file if numbers are wrong; each restore keeps a rollback copy.",
     ])
-    h2(doc, "15. My account says it has been deactivated")
+    h2(doc, "16. My account says it has been deactivated")
     para(doc, "The admin switched the account off. Only an admin can switch it back on:")
     steps(doc, [
         "Ask the admin to sign in on any office computer.",
@@ -775,9 +806,9 @@ def build():
         "Sign in again with the same password as before. Nothing was deleted.",
     ])
     para(doc, "A deactivated account keeps every record, certificate, and Activity History entry under its name. Deactivation spreads to every office computer automatically, so the account is blocked everywhere, not just on one machine.")
-    h2(doc, "16. My buttons for edit and delete are missing")
+    h2(doc, "17. My edit and delete buttons are missing")
     para(doc, "That is the Viewer role working correctly. A Viewer account can look at everything but change nothing — it is meant for a second computer where people only read records. If you need to make changes on that computer, ask the admin to give you a Clerk account instead, and sign in with it.")
-    h2(doc, "17. I need to import records but the Franchise folder is gone")
+    h2(doc, "18. I need to import records but the Franchise folder is gone")
     steps(doc, [
         "Open Import Records in the sidebar.",
         "Choose the nightly backup archive (PASADA_Backup_YYYY-MM-DD.zip, or .psdb when a backup password is set). PASADA finds the .db inside automatically and asks for the password when the file is encrypted.",
@@ -790,6 +821,43 @@ def build():
         "Refreshing the list fixes a dropdown that jumped back after being rejected (for example, changing the role of your own row, which is disabled on purpose).",
         "A demotion that would remove the office's last active Admin is refused; promote or create another Admin first, then demote.",
         "Role changes reach the other computers within seconds; a computer that is offline applies the change the moment it reconnects.",
+    ])
+    h2(doc, "20. The screen is locked and I forgot the PIN")
+    para(doc, "The PIN is a shortcut, not a second password. The account is never blocked by it.")
+    steps(doc, [
+        "At the bottom of the lock card, click Not ... ? Log out.",
+        "Sign in with your full name and password.",
+        "Open Settings > Security. Click Remove Configured PIN, then set a new PIN.",
+    ])
+    para(doc, "If the password is also forgotten, use Forgot Password?. If the security questions were never set, the admin can reset the password.")
+    h2(doc, "21. The screen covers itself while I am working")
+    steps(doc, [
+        "Type the PIN to return. Nothing was lost: the app kept your page open underneath.",
+        "Open Settings > Security, then Idle lock.",
+        "Choose 30 minutes, or None. The choice is saved on this computer only.",
+    ])
+    para(doc, "The screen covers itself only when a PIN is saved. With no PIN, or with None chosen, the window never covers itself. The app never signs anyone out by itself.")
+    h2(doc, "22. I was signed out automatically")
+    para(doc, "The log-in screen may say that the saved sign-in was rejected, and name the request and the time. That happens when the app asks the engine for something and the sign-in is no longer accepted, for example after a password change or after a long time offline.")
+    steps(doc, [
+        "Sign in again with your full name and password.",
+        "If it happens again at once, write down the request name and time shown on the log-in screen.",
+        "Show that note to the admin or to support. It names the exact request that was refused.",
+    ])
+    para(doc, "Changing a password on purpose ends the old sign-ins on every computer. That is the protection working, not a fault.")
+    h2(doc, "23. Settings will not save, or the backup warning stays red")
+    bullets(doc, [
+        "Network error while saving: check that the connection status at the bottom of the sidebar says Online, then click Save again. If it keeps failing, restart PASADA on this computer.",
+        "The backup warning is red: the backup password key file backup_passphrase.key is missing or damaged. The nightly job refuses to write a backup without protection until the key is back.",
+        "Do not delete the key file. Copy it back from the USB drive beside the archives, or ask the admin for the copy.",
+        "The warning clears by itself once the key is back; PASADA retries every minute, so no night is lost.",
+    ])
+    h2(doc, "24. I cannot open the Admin Console")
+    bullets(doc, [
+        "Only an Admin can open the console. A Clerk or a Viewer sees a polite refusal screen instead, and the engine refuses the same requests even if the screen is bypassed.",
+        "If you should be an Admin, ask the current admin to change your role in Manage Office Accounts.",
+        "If the office has no admin at all, open the console: the one-time setup panel appears and makes you the admin after you confirm your password.",
+        "A role change reaches this computer within seconds; a computer that is offline applies it when it reconnects.",
     ])
     h2(doc, "Still stuck?")
     para(doc, "Collect four things before asking for help: what you clicked, what appeared on screen, the time it happened, and the newest lines from the Technical tab's Error notes. With those four, almost any PASADA problem can be found and fixed quickly.")
@@ -808,11 +876,14 @@ def build():
             ("Print certificates", "Eye icon, or tick rows + Batch Print"),
             ("Export Excel", "Export Excel on the line's page"),
             ("Request a big change", "Click the normal button; the admin approves it"),
+            ("See your own requests", "My Requests in the sidebar (Clerk and Viewer)"),
             ("Approve requests", "Admin Console > Approvals"),
             ("New account / reset password", "Admin Console > Administrative (admin)"),
             ("Switch an account off or on", "Admin Console > Administrative: Deactivate / Reactivate"),
-            ("Lock the screen", "Set a PIN in Settings; it locks when you leave"),
+            ("Lock the screen now", "Set a PIN in Settings > Security, then choose the idle time"),
+            ("Change the idle time", "Settings > Security > Idle lock: None, 5, or 30 minutes"),
             ("Import from backup", "Import Records; drop the nightly .zip or the .db"),
+            ("Join two computers by hand", "Settings > Connections: Generate PIN, then Join by PIN"),
             ("Preview a certificate while editing", "MTOP Certificate Preview button inside the edit form"),
             ("Backup everything", "Settings > Backups > Download backup now"),
             ("Check system health", "Admin Console > Technical"),
@@ -861,7 +932,7 @@ def build():
     h2(doc, "Connect by PIN when automatic pairing fails")
     para(doc, "If the two computers will not connect on their own — a stubborn firewall, an access point that blocks computer-to-computer traffic, a machine whose security library failed to load — the Admin can join them by hand with a six-digit PIN. The secret still crosses the network encrypted, and the PIN itself never travels.")
     steps(doc, [
-        "Admin, on PC 1 (the computer holding the registry): open Settings > Computer Settings > the Sharing between computers card.",
+        "Admin, on PC 1 (the computer holding the registry): open Settings > Connections, and find the card that shows this computer's address and the other computers.",
         "Under Pair a computer, press Generate PIN. A six-digit number and a 10-minute countdown appear.",
         "On PC 2, on the same card, type that PIN in the Join by PIN box and press Join.",
         "When the join succeeds, both cards show the same short key fingerprint. Compare them: identical fingerprints mean both computers now share the registry.",
@@ -900,6 +971,29 @@ def build():
         ],
         caption="Second-computer setup problems.")
 
+    # ================= CH 15 =================
+    h1(doc, "Chapter 15 — Frequently Asked Questions")
+    para(doc, "Short answers to the questions offices ask most. Where a full procedure exists, the answer names the chapter that has it.")
+    data_table(doc,
+        ["Question", "Answer"],
+        [
+            ("Do we need internet?", "No. Records, printing, search, sync between office computers, and backups all work without internet. Only a PASADA update needs internet for a moment."),
+            ("Can two people use PASADA at the same time?", "Yes. Each computer runs its own copy and sync keeps them the same. Two people editing the same record at the same moment: the newest save wins, and the older value stays in the record's History."),
+            ("What happens if one computer breaks?", "The other computers keep every record, because each one holds a full copy. Install PASADA on a replacement computer and sign in with an account; it pulls the registry from the others. The nightly backup is the second safety net."),
+            ("Who can delete records?", "A Clerk or an Admin can delete one record. It moves to the deleted list and can be restored, and Undo appears right after the delete. Deleting a whole TODA line needs two keys (Chapter 9)."),
+            ("Why can't I see My Requests?", "That link is for Clerks and Viewers. An Admin works the whole queue in Admin Console > Approvals, so the extra page is hidden."),
+            ("Why can't I edit or delete?", "Your account is a Viewer. A Viewer reads, searches, and prints only. Ask the admin for a Clerk account if that computer must change records."),
+            ("How do I know the records are safe?", "Three ways: the nightly backup (encrypted when a backup password is set), the Verify newest backup button, and the Activity History that records every change with a name and time."),
+            ("Can one account be used on two computers?", "Yes. The account works everywhere after sync. The Quick PIN and the idle lock time are saved per computer, so each desk keeps its own."),
+            ("What does the green Online marker mean?", "The computers are finding each other and sharing records. Amber Offline Mode means no network right now; keep working, everything syncs later."),
+            ("How long is a certificate valid?", "Until December 31 of the year printed as the issue date. Renewing moves the date to the current year and makes the status Active again."),
+            ("Can I undo a delete?", "Yes. Click Undo in the message right after the delete. Later, the admin restores it from the deleted list."),
+            ("Where do downloaded files go?", "The computer's usual Downloads folder. PASADA asks before downloading the same file twice, so one click does not fill the folder with copies."),
+            ("How do I print the TODA Renewal Summary?", "Open the Dashboard and click TODA Renewal Summary. It previews the counts per route, then prints or downloads the Word document."),
+            ("Does PASADA send our data anywhere?", "No. Records stay on the office computers. Sync messages travel only between computers on the same office network, signed with the office's shared key."),
+        ],
+        caption="Common questions, answered in plain words.")
+
     # ================= GLOSSARY =================
     h1(doc, "Glossary")
     data_table(doc,
@@ -925,6 +1019,10 @@ def build():
             ("Undo an edit", "One click that puts a record back to exactly the values it had before a given edit. Offered right after saving and inside the record's History dialog."),
             ("One-time admin setup", "The panel that makes the first admin when an office has none. It closes forever once an admin exists."),
             ("Viewer account", "A read-only account. It can open, search, and print everything but cannot change records, meant for a second office computer that only looks things up."),
+            ("Quick PIN", "A short code saved on one computer. It opens the screen after the idle lock covers it, instead of the full password."),
+            ("Idle lock", "The time the window waits, with no mouse or keyboard use, before the PIN covers it: None, 5 minutes, or 30 minutes, chosen in Settings > Security."),
+            ("Two-key rule", "A big action that one person files and another person approves before anything changes."),
+            ("Deleted list", "Where removed records wait. They can be restored; nothing is erased at once."),
             ("Nightly backup archive", "The automatic backup PASADA makes each night: a .zip file with the whole registry (.db) inside, or an encrypted .psdb file when a backup password is set. It can be imported on another computer (with its password, if encrypted) to rebuild the records."),
         ],
         caption="Terms used in this manual and in PASADA.")

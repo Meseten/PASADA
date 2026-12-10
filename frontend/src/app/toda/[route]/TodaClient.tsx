@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
-import { History, FileSignature, Edit, Printer, PlusCircle, CheckCircle, XCircle, AlertCircle, AlertTriangle, ArchiveX, Loader2, Filter, Calendar, FileText, Download, Trash2, CheckSquare, Eye, Shield, RefreshCw, ArrowUpDown, X, CheckCircle2, Edit3, Save, Undo2 } from "lucide-react"
+import { History, FileSignature, Edit, Printer, PlusCircle, CheckCircle, XCircle, AlertCircle, ArchiveX, Loader2, Filter, Calendar, FileText, Download, Trash2, CheckSquare, Eye, Shield, RefreshCw, ArrowUpDown, X, CheckCircle2, Edit3, Save, Undo2 } from "lucide-react"
 import { API_URL, fetchWithAuth } from "@/lib/api"
 import { readSavePreview } from "@/lib/record-prefs"
 import { saveRecord, savedSummary, stripLocalAddress } from "@/lib/record-transaction"
@@ -49,20 +49,6 @@ interface RouteInfo {
   route: string;
   display_name: string;
   dominant_route: string;
-}
-
-interface SummaryRow {
-  route: string;
-  total: number | string;
-  renewed: number | string;
-}
-
-interface SummaryData {
-  year?: number | string;
-  as_of_date: string;
-  rows: SummaryRow[];
-  grand_total: number | string;
-  grand_renewed: number | string;
 }
 
 interface Toast {
@@ -194,14 +180,6 @@ export default function TodaClient() {
   const [downloadedFiles, setDownloadedFiles] = useState<Set<string>>(new Set())
   const [dupModalOpen, setDupModalOpen] = useState(false)
   const [pendingDownload, setPendingDownload] = useState<{name: string, action: () => void} | null>(null)
-
-  // PREVIEW MODAL STATE
-  const [isSummaryOpen, setIsSummaryOpen] = useState(false);
-  const [summaryData, setSummaryData] = useState<SummaryData | null>(null);
-  const [isSummaryLoading, setIsSummaryLoading] = useState(false);
-  const [isDownloadingSummary, setIsDownloadingSummary] = useState(false);
-  const [isPrintingSummary, setIsPrintingSummary] = useState(false);
-  const [summaryWordSuccess, setSummaryWordSuccess] = useState(false);
 
   const [formData, setFormData] = useState({
     id: "",
@@ -444,97 +422,6 @@ export default function TodaClient() {
     }
   };
 
-  const handleDownloadSummaryWord = async () => {
-    if (isDownloadingSummary || !summaryData) return;
-    setIsDownloadingSummary(true);
-    const filename = `TOTAL RENEWAL ${summaryData?.year || new Date().getFullYear()}.docx`;
-    
-    try {
-      const response = await fetchWithAuth(`${API_URL}/toda-summary/download/word`, { method: 'POST' });
-      if (response.ok) {
-        const blob = await response.blob();
-        const url = window.URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.style.display = 'none';
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        setTimeout(() => {
-          document.body.removeChild(a);
-          window.URL.revokeObjectURL(url);
-        }, 1000);
-        
-        setSummaryWordSuccess(true);
-        showToast(`${filename} downloaded successfully.`, "success");
-        setTimeout(() => setSummaryWordSuccess(false), 2000);
-      } else {
-        showToast("Failed to download Word document.", "error");
-      }
-    } catch {
-      showToast("Network error during download.", "error");
-    } finally {
-      setIsDownloadingSummary(false);
-    }
-  };
-
-  const handlePrintSummaryPDF = async () => {
-    if (isPrintingSummary || !summaryData) return;
-    setIsPrintingSummary(true);
-    
-    try {
-      const response = await fetchWithAuth(`${API_URL}/toda-summary/generate`, { method: 'POST' });
-      if (response.ok) {
-        const blob = await response.blob();
-        const url = window.URL.createObjectURL(blob);
-        
-        if (blob.type === "application/pdf") {
-          const existingIframe = document.getElementById('pasada-print-frame');
-          if (existingIframe) document.body.removeChild(existingIframe);
-          
-          const iframe = document.createElement('iframe');
-          iframe.id = 'pasada-print-frame';
-          iframe.style.position = 'fixed';
-          iframe.style.right = '-2000px';
-          iframe.style.bottom = '-2000px';
-          iframe.style.width = '500px';
-          iframe.style.height = '500px';
-          iframe.src = url;
-          
-          document.body.appendChild(iframe);
-          
-          setTimeout(() => {
-            try {
-              iframe.contentWindow?.focus();
-              iframe.contentWindow?.print();
-            } catch (e) {
-              console.error(e);
-            }
-            setIsPrintingSummary(false);
-            showToast(`Print dialog opened for TODA Summary. REMINDER: Please ensure Scale is set to "Actual Size"!`, "success");
-            setTimeout(() => window.URL.revokeObjectURL(url), 300000);
-          }, 1500); 
-        } else {
-          const a = document.createElement('a');
-          a.style.display = 'none';
-          a.href = url;
-          a.download = `TOTAL RENEWAL ${summaryData?.year || new Date().getFullYear()}.docx`;
-          document.body.appendChild(a);
-          a.click();
-          setIsPrintingSummary(false);
-          showToast(`Downloaded fallback Word doc successfully.`, "success");
-          setTimeout(() => document.body.removeChild(a), 100);
-        }
-      } else {
-        setIsPrintingSummary(false);
-        showToast("Print generation failed.", "error");
-      }
-    } catch {
-      setIsPrintingSummary(false);
-      showToast("Network error during print generation.", "error");
-    }
-  };
-
   const handleRenameSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     // uppercase sa submit na lang, hindi habang nagta-type (cursor jump fix)
@@ -747,25 +634,6 @@ export default function TodaClient() {
   const handleExportMasterlist = () => {
     const filename = `${safeRouteName} ${new Date().getFullYear()} - ${statusFilter.toUpperCase()}.xlsx`;
     executeDownloadWithGuard(filename, executeExport);
-  };
-
-  // SUMMARY PREVIEW: counts every renewal on this line so the official TOTAL
-  // RENEWAL document can be checked before it is printed or downloaded.
-  const handleOpenSummaryPreview = async () => {
-    setIsSummaryOpen(true);
-    setIsSummaryLoading(true);
-    try {
-      const res = await fetchWithAuth(`${API_URL}/api/toda-summary`);
-      if (res.ok) {
-        setSummaryData(await res.json());
-      } else {
-        showToast("Failed to load summary data.", "error");
-      }
-    } catch {
-      showToast("Network error while loading summary.", "error");
-    } finally {
-      setIsSummaryLoading(false);
-    }
   };
 
   // SHORTCUTS: "/" focuses the search box, Alt+N opens the add form, Alt+P
@@ -1424,11 +1292,6 @@ export default function TodaClient() {
               Export Excel
             </Button>
 
-            <Button variant="outline" onClick={() => { void handleOpenSummaryPreview(); }} disabled={isSummaryLoading} className="flex-1 w-full sm:w-auto shadow-sm hover:shadow-md transition-all duration-300 h-11 px-6 rounded-lg font-bold border-border/60 bg-background text-slate-700 dark:text-slate-200" data-tip="Shows the renewal counts for this line before printing or downloading the official TOTAL RENEWAL document.">
-              {isSummaryLoading ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <FileText className="mr-2 h-5 w-5" />}
-              Summary
-            </Button>
-            
             <Button variant="outline" onClick={() => setBatchModalOpen(true)} className="flex-1 w-full sm:w-auto shadow-sm hover:shadow-md transition-all duration-300 h-11 px-6 rounded-lg font-bold border-border/60 bg-background text-blue-600" data-tip="Print many MTOP certificates at once: pick which TODAs and which dates, and they merge into one print job. (Alt+P)">
               <Printer className="mr-2 h-5 w-5" /> Batch Print
             </Button>
@@ -1524,96 +1387,6 @@ export default function TodaClient() {
               </Button>
             </DialogFooter>
           </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* TODA SUMMARY PREVIEW MODAL */}
-      <Dialog open={isSummaryOpen} onOpenChange={setIsSummaryOpen}>
-        <DialogContent className="sm:max-w-[700px] shadow-2xl rounded-2xl max-h-[85vh] overflow-hidden flex flex-col">
-          <DialogHeader className="shrink-0">
-            <DialogTitle className="text-2xl font-bold flex items-center gap-2">
-              <FileText className="h-6 w-6 text-blue-600" /> TODA Renewal Summary Preview
-            </DialogTitle>
-            <DialogDescription>
-              Verify route counts before printing or downloading the official summary document.
-            </DialogDescription>
-          </DialogHeader>
-          
-          <div className="flex-1 overflow-y-auto py-4 custom-scrollbar">
-            {isSummaryLoading ? (
-              <div className="flex flex-col items-center justify-center h-48 space-y-4">
-                <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
-                <p className="text-sm font-bold text-muted-foreground animate-pulse">Calculating route totals...</p>
-              </div>
-            ) : summaryData ? (
-              <div className="space-y-4">
-                <div className="border rounded-xl overflow-hidden shadow-sm">
-                  {/* Fixed layout + normal wrapping: the shadcn Table container
-                      is overflow-x-auto with nowrap cells, which made this preview
-                      scroll sideways on narrow windows. Locking column widths and
-                      allowing wraps keeps the whole table visible with no h-scroll. */}
-                  <Table className="[&_[data-slot=table]]:table-fixed [&_th]:whitespace-normal [&_td]:whitespace-normal [&_td]:[overflow-wrap:anywhere]">
-                    <TableHeader className="bg-muted/30">
-                      <TableRow>
-                        <TableHead className="font-bold w-12">#</TableHead>
-                        <TableHead className="font-bold uppercase w-[36%]">TODA</TableHead>
-                        <TableHead className="font-bold text-center uppercase w-[27%]">MEMBER PER TODA</TableHead>
-                        <TableHead className="font-bold text-center text-emerald-600 uppercase w-[27%]">
-                          RENEWAL AS OF <br /> {summaryData.as_of_date}
-                        </TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {summaryData.rows.map((row: SummaryRow, i: number) => (
-                        <TableRow key={row.route}>
-                          <TableCell className="font-medium text-muted-foreground">{i + 1}</TableCell>
-                          <TableCell className="font-bold">{row.route}</TableCell>
-                          <TableCell className="font-mono text-center text-[15px]">{row.total}</TableCell>
-                          <TableCell className="font-mono text-center font-bold text-emerald-600 text-[15px]">{row.renewed}</TableCell>
-                        </TableRow>
-                      ))}
-                      <TableRow className="bg-muted/30 hover:bg-muted/30">
-                        <TableCell colSpan={2} className="font-black text-right pr-6 uppercase">TOTAL</TableCell>
-                        <TableCell className="font-black font-mono text-center text-lg">{summaryData.grand_total}</TableCell>
-                        <TableCell className="font-black font-mono text-center text-lg text-emerald-600">{summaryData.grand_renewed}</TableCell>
-                      </TableRow>
-                    </TableBody>
-                  </Table>
-                </div>
-              </div>
-            ) : (
-              <div className="flex flex-col items-center justify-center h-48 text-muted-foreground">
-                <AlertTriangle className="w-8 h-8 mb-2 opacity-50" />
-                <p className="font-medium">Failed to load preview data.</p>
-              </div>
-            )}
-          </div>
-
-          <DialogFooter className="shrink-0 pt-4 border-t">
-            {summaryData && (
-              <>
-                <Button 
-                  variant="outline" 
-                  onClick={handleDownloadSummaryWord} 
-                  disabled={isDownloadingSummary}
-                  className="font-bold"
-                >
-                  {isDownloadingSummary ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin text-blue-600" />
-                  ) : summaryWordSuccess ? (
-                    <CheckCircle2 className="mr-2 h-4 w-4 text-emerald-500" />
-                  ) : (
-                    <FileText className="mr-2 h-4 w-4 text-blue-600" />
-                  )}
-                  Download Word File
-                </Button>
-                <Button onClick={handlePrintSummaryPDF} disabled={isPrintingSummary} className="font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-md">
-                  {isPrintingSummary ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Printer className="mr-2 h-4 w-4" />}
-                  Print PDF
-                </Button>
-              </>
-            )}
-          </DialogFooter>
         </DialogContent>
       </Dialog>
 

@@ -28,6 +28,7 @@ import {
 // was a duplicate surface for the same data.
 import { API_URL, fetchWithAuth } from "@/lib/api";
 import { readAutoChangeMotorDate, readSavePreview, writeAutoChangeMotorDate, writeSavePreview } from "@/lib/record-prefs";
+import { useStoredString } from "@/lib/client-store";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -76,6 +77,10 @@ export default function Settings() {
   
   const [hasPin, setHasPin] = useState(false);
   const [newPin, setNewPin] = useState("");
+  // IDLE LOCK: how long an untouched window stays open before the PIN covers
+  // it. "none" / "5" / "30" minutes, stored on this computer. The same key is
+  // read by the app shell, so a change here takes effect at once.
+  const [idleLock, setIdleLock] = useStoredString(["pasada_idle_lock"], "5");
   
   const [targetToda, setTargetToda] = useState("ALL");
   const [targetYear, setTargetYear] = useState("ALL");
@@ -649,6 +654,14 @@ export default function Settings() {
     sessionStorage.removeItem("pasada_pin_unlocked");
     setHasPin(false);
     showToast("Quick PIN unlock removed.", "success");
+  };
+
+  const handleSetIdleLock = (value: string) => {
+    setIdleLock(value);
+    showToast(
+      value === "none" ? "Idle lock is off. The screen stays open." : `Idle lock set to ${value} minutes.`,
+      "success",
+    );
   };
 
   const saveSettings = async () => {
@@ -1434,6 +1447,44 @@ export default function Settings() {
                       </div>
                     )}
                   </div>
+                </div>
+
+                {/* IDLE LOCK TIMER: how long an untouched window stays open
+                    before the PIN covers it. It never signs anyone out, and
+                    with no PIN saved it has nothing to ask for. */}
+                <div className="border-t border-border pt-5 space-y-3">
+                  <div>
+                    <h4 className="text-sm font-bold flex items-center gap-2">
+                      <Lock size={15} className="text-blue-600" /> Idle lock
+                    </h4>
+                    <p className="text-xs text-muted-foreground font-medium mt-0.5">
+                      When nobody touches this computer, PASADA covers the screen with your PIN. It does not sign you out.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      { value: "none", label: "None" },
+                      { value: "5", label: "5 minutes" },
+                      { value: "30", label: "30 minutes" },
+                    ].map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => handleSetIdleLock(opt.value)}
+                        aria-pressed={idleLock === opt.value}
+                        className={`h-11 px-4 rounded-lg border font-bold text-xs transition-colors ${idleLock === opt.value ? "bg-blue-600 text-white border-blue-600 shadow-sm" : "bg-background border-border hover:bg-muted/50"}`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground font-medium">
+                    {!hasPin
+                      ? "Save a PIN above first. Without a PIN, the idle lock has nothing to ask for."
+                      : idleLock === "none"
+                        ? "The screen stays open until you sign out yourself."
+                        : `The PIN is asked after ${idleLock} minutes without keyboard or mouse use.`}
+                  </p>
                 </div>
               </div>
 

@@ -21,6 +21,26 @@ const fmtWhen = (iso: string | null) =>
     ? new Date(iso).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
     : "never";
 
+// Wording for each role change, so a Viewer is offered as a real choice and
+// the confirm box says exactly what the account will and will not be able to do.
+const ROLE_HELP: Record<string, { verb: string; message: string; label: string }> = {
+  Admin: {
+    verb: "promote to Admin",
+    message: "An Admin manages accounts, restores deleted records, and approves tickets. Make sure you trust this account first.",
+    label: "Make Admin",
+  },
+  Clerk: {
+    verb: "demote to Clerk",
+    message: "A Clerk fills out registration forms and cannot manage accounts or approve restorations.",
+    label: "Make Clerk",
+  },
+  Viewer: {
+    verb: "make Viewer (read-only)",
+    message: "A Viewer can look at records and print them, but cannot add, edit, delete, or approve anything. Use this for a computer that only reads the registry.",
+    label: "Make Viewer",
+  },
+};
+
 interface OfficeAccountsProps {
   /** Reuse the host page's toast system so success/error match the rest of the app. */
   notify: (message: string, type?: "success" | "error") => void;
@@ -212,14 +232,12 @@ export default function OfficeAccounts({ notify, title = "Office accounts", blur
 
   const handleSetRole = async (target: ManagedUser, newRole: string) => {
     if (newRole === target.role) return;
-    const verb = newRole === "Admin" ? "promote to Admin" : "demote to Clerk";
+    const help = ROLE_HELP[newRole] ?? ROLE_HELP.Clerk;
     const ok = await confirmDialog({
       mode: "confirm",
-      title: `${verb}: ${target.full_name}`,
-      message: newRole === "Admin"
-        ? "An Admin manages accounts, restores deleted records, and approves tickets. Make sure you trust this account first."
-        : "A Clerk fills out registration forms and cannot manage accounts or approve restorations.",
-      confirmLabel: verb === "promote to Admin" ? "Make Admin" : "Make Clerk",
+      title: `${help.verb}: ${target.full_name}`,
+      message: help.message,
+      confirmLabel: help.label,
     });
     if (!ok) {
       loadUsers(); // revert the select back to the account's real role
@@ -414,6 +432,7 @@ export default function OfficeAccounts({ notify, title = "Office accounts", blur
                     >
                       <option value="Admin">Admin</option>
                       <option value="Clerk">Clerk</option>
+                      <option value="Viewer">Viewer (read-only)</option>
                     </select>
                   )}
                 </td>

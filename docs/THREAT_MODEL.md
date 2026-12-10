@@ -26,10 +26,11 @@ The security posture relies on these realities:
    two-key: a clerk files a ticket, the Admin approves before anything
    changes. Verified by `test_admin_console.py`.
 3. **Physical security plus an idle lock.** Locked office, Windows accounts,
-   and the OS lock screen remain the outer control. The app adds a five-minute
-   idle lock: the PIN overlay appears when a PIN is saved, otherwise the
-   session signs out. Immediate access before that timeout still needs the OS
-   lock screen.
+   and the OS lock screen remain the outer control. The app adds an idle lock
+   whose time is chosen in Settings (None, 5 minutes or 30 minutes, default
+   5): the PIN overlay appears when a PIN is saved, and the app never signs
+   the user out. Immediate access before that timeout still needs the OS lock
+   screen.
 4. **One updater source.** Installers come only from the official GitHub
    Releases page and only after a minisign signature check against the public
    key embedded in the app.

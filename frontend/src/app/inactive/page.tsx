@@ -453,11 +453,11 @@ export default function InactiveLines() {
         <div className="p-6 md:p-8 animate-in fade-in duration-500 min-h-screen bg-muted/5">
             
             {/* HEADER WITH CONTROLS */}
-            <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-6 mb-8" data-tour="tour-inactive">
-                <div className="flex items-center gap-3 shrink-0">
-                    <ArchiveX className="w-8 h-8 text-red-600" />
-                    <div>
-                        <h1 className="text-3xl font-black tracking-tight">2+ Years Non-Renewal / Inactive</h1>
+            <div className="flex flex-col 2xl:flex-row 2xl:items-start justify-between gap-6 mb-8" data-tour="tour-inactive">
+                <div className="flex items-center gap-3 min-w-0">
+                    <ArchiveX className="w-8 h-8 text-red-600 shrink-0" />
+                    <div className="min-w-0">
+                        <h1 className="text-3xl font-black tracking-tight break-words">2+ Years Non-Renewal / Inactive</h1>
                         <p className="text-muted-foreground mt-1 font-medium">Historical archive of operators with 2 or more years of non-renewal.</p>
                     </div>
                 </div>
@@ -466,7 +466,7 @@ export default function InactiveLines() {
                     exactly: top row both dropdowns (Sort / All TODA Routes),
                     bottom row Export Excel and Search. Same width, same size,
                     same placement on both pages. */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full xl:w-[42rem] md:ml-auto">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full 2xl:w-[42rem] min-w-0 md:ml-auto">
                     {/* SORT BY DROPDOWN */}
                     <div className="flex items-center gap-1.5 bg-background border border-border/60 rounded-lg px-3 h-11 shadow-sm">
                         <ArrowUpDown className="h-4 w-4 text-muted-foreground shrink-0" />
@@ -654,7 +654,7 @@ export default function InactiveLines() {
                             {filingRestore ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Undo2 className="mr-1 h-4 w-4" />}
                             {isAdmin ? "Restore all…" : "File restore request"}
                         </Button>
-                        <Button variant="outline" size="sm" onClick={toggleDeleted} className="h-9 px-3 font-bold border-border/60">
+                        <Button variant="outline" size="sm" onClick={toggleDeleted} className="h-9 px-3 font-bold border-border/60 shrink-0">
                             {deletedOpen ? "Hide" : "Show"}
                             {deletedOpen ? <ChevronUp className="ml-1 h-4 w-4" /> : <ChevronDown className="ml-1 h-4 w-4" />}
                         </Button>

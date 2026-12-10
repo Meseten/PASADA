@@ -126,7 +126,7 @@ first-run defect.
 | G4 | Search the crash log and app logs for passwords or tokens. | None appear. The session-end notice stores only method, path, and time. |
 | G5 | Try an unsigned or tampered installer. | Tauri updater signature verification refuses it. |
 | G6 | Run the PIN pairing negative cases. | Wrong PINs lock out, digits are never logged, and the key is not echoed. |
-| G7 | Sign in with a PIN saved, then leave the app untouched for five minutes. | The PIN overlay appears. With no PIN saved, the session signs out and asks for the password. |
+| G7 | Set Settings > Security > Idle lock to 5 minutes, sign in with a PIN saved, then leave the app untouched for five minutes. Repeat with None, and with no PIN saved. | At 5 minutes the PIN overlay appears and stays until the PIN is entered. The session is never signed out. With None, or with no PIN saved, the window stays open. |
 | G8 | Capture LAN traffic while a sync runs, for example with Wireshark on the router or Wi-Fi. | No record field, account row, or bcrypt hash is readable. The visible payload is the HMAC request and the `PASADA_SYNC_V1` ciphertext envelope. |
 | G9 | Upload a TODA Summary `.docx` whose `[ROUTE_NAME]` and `[GRAND_TOTAL]` are inside a table. Then upload a copy with `[ROUTE_NAME]` removed. | The first says uploaded and checked, and the installed size/date changes. The second is refused, names `ROUTE_NAME`, and leaves the previous file unchanged. |
 | G10 | Sign in as Clerk A, file a restore request, then sign in as Clerk B and open `/requests`. | Clerk B sees only Clerk B's requests, including when the API is called without `mine=true`. The Admin still sees both in the approval queue. |

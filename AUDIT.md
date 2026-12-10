@@ -10,10 +10,10 @@ is in `../CURRENT_STATE.md`.
 
 | Item | Value |
 |---|---|
-| Application version | 0.82.16 |
+| Application version | 0.82.18 |
 | HTTP endpoints | 89 (41 GET, 35 POST, 10 PUT, 3 DELETE) |
-| Backend tests | 241 test functions (247 collected), in 23 files |
-| Frontend tests | 51, in 12 files |
+| Backend tests | 241 test functions (250 collected), in 23 files |
+| Frontend tests | 50, in 11 files |
 | `main.py` | 5,860 lines |
 
 The endpoint figure was reported as 82 in an earlier draft of this review, then as 81.

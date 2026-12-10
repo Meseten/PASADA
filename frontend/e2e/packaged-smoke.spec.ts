@@ -1,5 +1,5 @@
 // Packaged-build smoke: the four surfaces that only exist once the app is
-// assembled (Settings, a TODA line, the Summary dialog, the update card).
+// assembled (Settings, a TODA line, the Dashboard summary preview, the update card).
 //
 // Two ways to run it:
 //   npx playwright test --project=chromium e2e/packaged-smoke.spec.ts
@@ -98,11 +98,10 @@ test.describe("packaged build smoke", () => {
     await expect(page.getByText(OPERATOR).first()).toBeVisible({ timeout: 30000 });
   });
 
-  test("the Summary dialog opens on the line's renewal counts", async ({ page }) => {
+  test("the Dashboard opens the renewal summary preview", async ({ page }) => {
     await loginViaUi(page);
-    await page.goto(`/toda/${ROUTE}`);
-    // The button's accessible name includes its data-tip tooltip text.
-    await page.getByRole("button", { name: /^Summary\b/ }).click();
+    await page.goto("/dashboard");
+    await page.getByRole("button", { name: /TODA Renewal Summary/ }).click();
     await expect(page.getByText("TODA Renewal Summary Preview")).toBeVisible({ timeout: 30000 });
     await expect(page.getByText("Verify route counts before printing or downloading the official summary document.")).toBeVisible();
   });
