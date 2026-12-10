@@ -152,6 +152,9 @@ export async function startStack(): Promise<void> {
         PASADA_DATA_DIR: dataDir,
         PASADA_API_HOST: "127.0.0.1",
         PASADA_HTTP_ACCESS_LOG: "0",
+        // Keep the clock out of the tests: a backup written at startup would
+        // hide the "no backup yet" banner that FLOW 5 asserts on.
+        PASADA_DISABLE_AUTO_BACKUP: "1",
       },
       stdio: "inherit",
     }

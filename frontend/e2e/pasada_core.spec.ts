@@ -122,8 +122,10 @@ test.describe('PASADA core flows (real desktop stack)', () => {
     await page.goto('/search');
     await expect(page.locator('text=Global Registry Search')).toBeVisible({ timeout: 30000 });
     await page.fill('input[placeholder="Search across all TODAs..."]', OPERATOR);
-    // The list filters client-side once records load; assert the row appears.
-    await expect(page.locator(`text=${OPERATOR}`)).toBeVisible({ timeout: 30000 });
+    // The list filters client-side once records load. An operator can hold
+    // more than one franchise slot, so the name may appear in several rows;
+    // the flow only needs the first match to be visible.
+    await expect(page.getByText(OPERATOR).first()).toBeVisible({ timeout: 30000 });
   });
 
   test('FLOW 3 — renewal: opening Edit / Renew and saving new dates updates the record', async ({ page }) => {

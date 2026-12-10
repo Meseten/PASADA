@@ -178,7 +178,12 @@ def automated_background_tasks():
                 except Exception as e:
                     force_log(f"Integrity check failed: {e}")
             
-            if (now.hour > 16 or (now.hour == 16 and now.minute >= 45)) and last_backup != today_str:
+            # E2E boots the real stack at any hour. Without this switch a run
+            # after 16:45 local time writes a backup during startup, and the
+            # "this computer has no registry backup yet" banner that the flows
+            # assert on never appears. Production leaves the switch unset.
+            auto_backup_enabled = os.environ.get("PASADA_DISABLE_AUTO_BACKUP", "") != "1"
+            if auto_backup_enabled and (now.hour > 16 or (now.hour == 16 and now.minute >= 45)) and last_backup != today_str:
                 backup_dir = os.path.join(BASE_DIR, "backups")
                 if not os.path.exists(backup_dir):
                     os.makedirs(backup_dir)
