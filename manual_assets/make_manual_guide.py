@@ -432,7 +432,7 @@ def build():
             ("Eye", "Opens the record view with print and download options."),
             ("Pencil", "Opens the edit form. Saving changes here is a renewal when the issue date moves to this year."),
             ("Circular arrows", "Change Motor: records a new motor number and updates the motor date."),
-            ("Trash", "Deletes the record. It is not destroyed: it moves to the deleted list and can be restored. Undo appears right after."),
+            ("Trash", "Deletes the record. It is not destroyed: Undo appears right after, and the record can be restored from its History."),
         ],
         caption="Row icons on every operator.")
     h2(doc, "Adding an operator")
@@ -454,7 +454,7 @@ def build():
     para(doc, "While the undo is running the button shows a spinner and cannot be clicked twice. If the undo cannot happen (for example, the old SBN is now used by another record on the same computer), the message says so in plain words and changes nothing — the record stays exactly as it is. Undo actions themselves are written to the Activity History, so the office can always see what came back.")
     note_box(doc, "NOTE:", "The Undo Changes button lives inside the confirmation message at the bottom of the screen. If the MTOP preview opened right after the save, close the preview first; the message stays a few seconds and is gone before you can miss it.")
     h2(doc, "Deleting and restoring")
-    para(doc, "The trash icon deletes one operator; tick checkboxes and use the delete-selected control for many at once. Deleted records are not destroyed. They move to the deleted list, and the Undo button that appears right after a delete brings records back immediately. Older deletions are restored by the admin (Chapter 9).")
+    para(doc, "The trash icon deletes one operator; tick checkboxes and use the delete-selected control for many at once. Deleted records are not destroyed. The Undo button that appears right after a delete brings records back immediately. An older deletion is restored from the record's History, or by the admin from the Activity History (Chapter 9).")
     h2(doc, "Printing certificates")
     bullets(doc, [
         "Eye icon: open the record, then download the MTOP certificate as Word or PDF.",
@@ -493,7 +493,9 @@ def build():
     # ================= CH 6 =================
     h1(doc, "Chapter 6 — Inactive Operators and Importing")
     h2(doc, "The Inactive Operators page")
-    para(doc, "This page lists operators who have not renewed for two or more years, plus vacant slots. These franchises may be reassigned to new applicants under the office's rules. Each row shows the last known operator, the SBN, how long the slot has been idle, and the usual record actions, still printable for reference.")
+    para(doc, "This page lists operators who have not renewed for two or more years, plus vacant slots. These franchises may be reassigned to new applicants under the office's rules. Each row shows the last known operator, the SBN, the last renewal date, and the usual record actions, still printable for reference.")
+    para(doc, "Three controls sit above the table: Sort, TODA Route, and Status. Status offers All Inactive, 2+ Years Non-Renewal, and Vacant Slots. The Status column labels every row correctly, so a vacant slot reads Vacant, not Revoked.")
+    para(doc, "Export Excel downloads exactly the rows the three controls show. Pick a route and a status first, then export. If no row matches, PASADA says so instead of writing an empty file.")
     figure(doc, "07_inactive.png", "Inactive operators: candidates for reassignment.")
     h2(doc, "Bringing records in from a file")
     steps(doc, [
@@ -587,7 +589,7 @@ def build():
         "Unsure? Click Reject, type a short reason, and talk to the requester. A rejected ticket changes nothing.",
         "Sure? Click Approve. The action runs immediately and the result note appears on the ticket.",
     ])
-    warn(doc, "Approve carefully: approval really deletes, renames, or restores. When a delete ticket is approved, the records move to the deleted list (still recoverable). When in doubt, reject first and ask.")
+    warn(doc, "Approve carefully: approval really deletes, renames, or restores. When a delete ticket is approved, the records are marked deleted and stay recoverable from their History. When in doubt, reject first and ask.")
     h2(doc, "Technical tab: system health in plain words")
     figure(doc, "13_technical.png", "The Technical tab: computer, records, sharing, backup, error notes.")
     data_table(doc,
@@ -602,6 +604,7 @@ def build():
         caption="The Technical tab cards.")
     para(doc, "The Sharing between computers card also has a Sync now button. Sharing runs on its own and new or changed accounts arrive within seconds, but if you want to pull records from the other computers right away (for example after reconnecting a network cable), press it once.")
     h2(doc, "Administrative tab: accounts and templates")
+    para(doc, "Deleted records: records removed from a TODA page wait here. Click Show to list them, then Restore on one row, or Restore all with a typed reason. Nothing is erased, and the reason lands in the Activity History.")
     para(doc, "Office accounts: create an account by typing a first name, last name, password, and role. Reset a password by choosing the account and typing the new one. Both reach every computer in the office within seconds.")
     para(doc, "Changing a role: in the account table every row's Role column is a dropdown. Pick Clerk, Viewer, or Admin right there, confirm, and the change applies at once and syncs to every office computer within seconds. Two protections are built in: you cannot change the role of the account you are signed in with, and the office always keeps at least one active Admin, so a demotion that would remove the last admin is refused with a plain explanation. The Activity History records who changed whose role, from what to what (Chapter 9 explains what each role may do).")
     figure(doc, "15_admin_accounts.png", "Administrative tab: create an account, reset a password, and change any role, Viewer included.")
@@ -617,7 +620,7 @@ def build():
             ("Deactivate / reactivate accounts", "Administrative tab / Settings", "Blocks sign-in everywhere; keeps records and history."),
             ("Delete a route", "Sidebar / route page", "Two-key: becomes a ticket, even for an Admin; a different Admin approves."),
             ("Rename a route", "Route page", "Same two-key rule; a one-admin office runs it with a typed reason."),
-            ("Restore deleted records", "Deleted list / tickets", "One or many, on approval."),
+            ("Restore deleted records", "Admin Console > Deleted records", "One or many, on approval."),
             ("Import database (merge)", "Import page", "Admin only."),
             ("Full Restore a database", "Import page", "Admin only; replaces matching records."),
             ("Upload templates", "Administrative tab", ".docx with placeholders; .bak kept."),
@@ -646,12 +649,19 @@ def build():
             ("Delete one record", "Direct (undoable)", "Direct (undoable)"),
             ("Delete a whole route", "Files ticket", "Direct"),
             ("Rename a route + SBN prefix", "Files ticket", "Direct"),
-            ("Restore deleted records (batch)", "Files ticket", "Approves or direct"),
+            ("Restore deleted records (batch)", "Admin Console > Deleted records", "Direct with a typed reason"),
             ("Import Excel", "Direct", "Direct"),
             ("Import / restore database file", "No", "Direct"),
             ("Everything else in the manual", "Direct", "Direct"),
         ],
         caption="The two-key rule at a glance.")
+    h2(doc, "Restoring a deleted record")
+    steps(doc, [
+        "Open Admin Console > Administrative.",
+        "Find Deleted records and click Show.",
+        "Click Restore on one row. The record returns to its TODA page at once.",
+        "To bring back every deleted record, click Restore all, type a reason, and confirm. The reason is written to the Activity History.",
+    ])
     h2(doc, "Why the office should like this")
     bullets(doc, [
         "No dead ends: a clerk who clicks a big button gets a clear message, not an error.",
@@ -749,7 +759,7 @@ def build():
     steps(doc, [
         "Check the Activity History for the SBN to see what happened and who did it.",
         "If it was just now, click Undo immediately.",
-        "Otherwise ask the admin to restore it from the deleted list, or file a restore request for many records.",
+        "Otherwise restore it from its History, or ask the admin to bring it back from the Activity History.",
     ])
     h2(doc, "7. Printing gives a blank or wrong-looking certificate")
     bullets(doc, [
@@ -980,14 +990,14 @@ def build():
             ("Do we need internet?", "No. Records, printing, search, sync between office computers, and backups all work without internet. Only a PASADA update needs internet for a moment."),
             ("Can two people use PASADA at the same time?", "Yes. Each computer runs its own copy and sync keeps them the same. Two people editing the same record at the same moment: the newest save wins, and the older value stays in the record's History."),
             ("What happens if one computer breaks?", "The other computers keep every record, because each one holds a full copy. Install PASADA on a replacement computer and sign in with an account; it pulls the registry from the others. The nightly backup is the second safety net."),
-            ("Who can delete records?", "A Clerk or an Admin can delete one record. It moves to the deleted list and can be restored, and Undo appears right after the delete. Deleting a whole TODA line needs two keys (Chapter 9)."),
+            ("Who can delete records?", "A Clerk or an Admin can delete one record. It stays in the database and can be restored from its History, and Undo appears right after the delete. Deleting a whole TODA line needs two keys (Chapter 9)."),
             ("Why can't I see My Requests?", "That link is for Clerks and Viewers. An Admin works the whole queue in Admin Console > Approvals, so the extra page is hidden."),
             ("Why can't I edit or delete?", "Your account is a Viewer. A Viewer reads, searches, and prints only. Ask the admin for a Clerk account if that computer must change records."),
             ("How do I know the records are safe?", "Three ways: the nightly backup (encrypted when a backup password is set), the Verify newest backup button, and the Activity History that records every change with a name and time."),
             ("Can one account be used on two computers?", "Yes. The account works everywhere after sync. The Quick PIN and the idle lock time are saved per computer, so each desk keeps its own."),
             ("What does the green Online marker mean?", "The computers are finding each other and sharing records. Amber Offline Mode means no network right now; keep working, everything syncs later."),
             ("How long is a certificate valid?", "Until December 31 of the year printed as the issue date. Renewing moves the date to the current year and makes the status Active again."),
-            ("Can I undo a delete?", "Yes. Click Undo in the message right after the delete. Later, the admin restores it from the deleted list."),
+            ("Can I undo a delete?", "Yes. Click Undo in the message right after the delete. Later, restore it from the record's History, or the admin brings it back from the Activity History."),
             ("Where do downloaded files go?", "The computer's usual Downloads folder. PASADA asks before downloading the same file twice, so one click does not fill the folder with copies."),
             ("How do I print the TODA Renewal Summary?", "Open the Dashboard and click TODA Renewal Summary. It previews the counts per route, then prints or downloads the Word document."),
             ("Does PASADA send our data anywhere?", "No. Records stay on the office computers. Sync messages travel only between computers on the same office network, signed with the office's shared key."),
@@ -1013,7 +1023,7 @@ def build():
             ("Sync", "Automatic record sharing between office computers on the same network, usually within seconds of a change."),
             ("Cluster secret", "The shared key office computers use to recognize each other during sync."),
             ("Template", "The Word document (.docx) with placeholders that certificates are printed from."),
-            ("Soft delete", "A delete that keeps the record recoverable in the deleted list."),
+            ("Soft delete", "A delete that keeps the record in the database, so it can be restored from its History."),
             ("Deactivated account", "An account switched off by the admin. It cannot sign in anywhere, but its records and history are kept. Reactivating restores sign-in."),
             ("Role", "What an account may do: Clerk creates and edits records; Admin does everything a clerk can, plus accounts and approvals; Viewer can look and print only."),
             ("Undo an edit", "One click that puts a record back to exactly the values it had before a given edit. Offered right after saving and inside the record's History dialog."),
@@ -1022,7 +1032,7 @@ def build():
             ("Quick PIN", "A short code saved on one computer. It opens the screen after the idle lock covers it, instead of the full password."),
             ("Idle lock", "The time the window waits, with no mouse or keyboard use, before the PIN covers it: None, 5 minutes, or 30 minutes, chosen in Settings > Security."),
             ("Two-key rule", "A big action that one person files and another person approves before anything changes."),
-            ("Deleted list", "Where removed records wait. They can be restored; nothing is erased at once."),
+            ("Deleted record", "A record removed from the active lists but kept in the database. It can be restored from its History."),
             ("Nightly backup archive", "The automatic backup PASADA makes each night: a .zip file with the whole registry (.db) inside, or an encrypted .psdb file when a backup password is set. It can be imported on another computer (with its password, if encrypted) to rebuild the records."),
         ],
         caption="Terms used in this manual and in PASADA.")

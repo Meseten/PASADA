@@ -1633,7 +1633,7 @@ def reject_ticket(ticket_id: str, decision: TicketDecision = None, current_user:
             rec = db.query(FranchiseRecord).filter(FranchiseRecord.id == rid).first()
             if rec:
                 log_action(db, get_full_name(current_user), "RESTORE_REJECTED", rec.id, rec.route,
-                           f"Restore request rejected by {get_full_name(current_user)}: {note} (record {rec.sbn_no} stays in the Inactive list.)")
+                           f"Restore request rejected by {get_full_name(current_user)}: {note} (record {rec.sbn_no} stays deleted; it can be restored from its History.)")
     log_action(db, get_full_name(current_user), "TICKET_REJECTED", ticket.id, "SYSTEM",
                f"Rejected {ticket.ticket_type} ticket from {ticket.created_by}: {note}")
     return {"status": "rejected", "result_note": ticket.result_note}
@@ -4898,6 +4898,27 @@ def get_prediction(route: str, db: Session = Depends(get_db), current_user: User
 MASTERLIST_COLUMNS = ["SBN", "DATE OF RENEWAL", "NAME", "MAKE",
                       "MOTOR NO.", "CHASSIS NO.", "PLATE NO."]
 MAX_EXCEL_SHEET_NAME = 31
+# Values the export accepts. INACTIVE is the Inactive page's "all archived"
+# choice: 2+ years non-renewal plus vacant slots, in one workbook.
+EXPORT_STATUS_VALUES = ("ALL", "ACTIVE", "FLAGGED", "REVOKED", "VACANT", "INACTIVE")
+
+
+def _export_status(raw: str) -> str:
+    wanted = (raw or "ALL").upper()
+    if wanted not in EXPORT_STATUS_VALUES:
+        raise HTTPException(
+            status_code=400,
+            detail="status_filter must be one of: " + ", ".join(EXPORT_STATUS_VALUES) + ".",
+        )
+    return wanted
+
+
+def _matches_export_status(computed: str, wanted: str) -> bool:
+    if wanted == "ALL":
+        return True
+    if wanted == "INACTIVE":
+        return computed in ("REVOKED", "VACANT")
+    return computed == wanted
 
 
 def _masterlist_rows(records) -> list:
@@ -4921,9 +4942,11 @@ def _excel_sheet_name(route: str) -> str:
     return (cleaned or "ROUTE")[:MAX_EXCEL_SHEET_NAME]
 
 
-def _write_masterlist_sheet(ws, rows: list, current_year: int) -> None:
+def _write_masterlist_sheet(ws, rows: list, current_year: int, inactive_only: bool = False) -> None:
     """Same layout as the per-route export: header on row 2, records from row 3,
-    the renewal-count formula above, and the year legend in I3:K6."""
+    the renewal-count formula above, and the year legend in I3:K6. An INACTIVE
+    workbook carries the same label as the single-route export, so a reader
+    cannot mistake it for a full masterlist."""
     calibri_11 = Font(name="Calibri", size=11)
     calibri_11_bold = Font(name="Calibri", size=11, bold=True)
     calibri_16_bold = Font(name="Calibri", size=16, bold=True)
@@ -4961,6 +4984,12 @@ def _write_masterlist_sheet(ws, rows: list, current_year: int) -> None:
     ws["K5"].font = calibri_11
     ws["K6"] = f"{current_year}-12-31"
     ws["K6"].font = calibri_11
+
+    if inactive_only:
+        ws.merge_cells("I8:K8")
+        ws["I8"] = "INACTIVE ONLY: 2+ YEARS NON-RENEWAL AND VACANT"
+        ws["I8"].font = calibri_11_bold
+        ws["I8"].alignment = Alignment(horizontal="center", vertical="center")
 
     for row_num, r_dict in enumerate(rows, start=3):
         op_name = str(r_dict["NAME"]).strip()
@@ -5010,17 +5039,20 @@ def export_all_route_masterlists(status_filter: str = "ALL",
     single-route masterlist. Read-only for the Viewer role: exporting is not a
     write, so the read-only PC can print the monthly copy too."""
     current_year = get_pht_now().year
-    wanted = (status_filter or "ALL").upper()
+    wanted = _export_status(status_filter)
     records = db.query(FranchiseRecord).filter(FranchiseRecord.is_deleted == False).all()
     records = deduplicate_records_by_base_sbn(records)
 
     by_route = {}
     for r in records:
-        if wanted != "ALL" and compute_record_status(r) != wanted:
+        if not _matches_export_status(compute_record_status(r), wanted):
             continue
         by_route.setdefault(r.route, []).append(r)
     if not by_route:
-        raise HTTPException(status_code=404, detail="No records found matching this filter")
+        raise HTTPException(
+            status_code=404,
+            detail="No records match this status. Try ALL or another status.",
+        )
 
     wb = openpyxl.Workbook()
     wb.remove(wb.active)
@@ -5035,7 +5067,8 @@ def export_all_route_masterlists(status_filter: str = "ALL",
         used_names.add(sheet_name)
         ws = wb.create_sheet(title=sheet_name)
         _write_masterlist_sheet(
-            ws, _masterlist_rows(sorted(by_route[route], key=get_sbn_sort_key)), current_year
+            ws, _masterlist_rows(sorted(by_route[route], key=get_sbn_sort_key)), current_year,
+            inactive_only=(wanted == "INACTIVE"),
         )
 
     output = io.BytesIO()
@@ -5054,7 +5087,7 @@ def export_all_route_masterlists(status_filter: str = "ALL",
 
 
 @app.get("/export/masterlist/{route_name}")
-def export_toda_masterlist(route_name: str, status_filter: str = "ALL", current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def export_toda_masterlist(route_name: str, status_filter: str = "ALL", search: str = "", current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     route_upper = alias_route(route_name)
     if route_upper == "ALL":
         records_query = db.query(FranchiseRecord).filter(FranchiseRecord.is_deleted == False).all()
@@ -5065,14 +5098,27 @@ def export_toda_masterlist(route_name: str, status_filter: str = "ALL", current_
     records_query = sorted(records_query, key=get_sbn_sort_key)
     current_year = get_pht_now().year
     
+    # INACTIVE covers both archived statuses, so the Inactive page's Excel
+    # export carries every row the page shows: 2+ years and vacant slots.
+    # The search term uses the same fields as the page's search box, so the
+    # file matches the screen instead of the whole route.
+    wanted_status = _export_status(status_filter)
+    term = (search or "").strip().lower()
     filtered_records = []
     for r in records_query:
-        computed_filter_status = compute_record_status(r)
-        if status_filter == "ALL" or status_filter == computed_filter_status:
-            filtered_records.append(r)
+        if not _matches_export_status(compute_record_status(r), wanted_status):
+            continue
+        if term:
+            fields = (r.operator_name, r.sbn_no, r.plate_no, r.motor_no, r.chassis_no, r.make, r.route)
+            if not any(term in str(field or "").lower() for field in fields):
+                continue
+        filtered_records.append(r)
 
     if not filtered_records:
-        raise HTTPException(status_code=404, detail="No records found matching this filter")
+        raise HTTPException(
+            status_code=404,
+            detail="No records match this route, status and search. Try All statuses or a shorter search.",
+        )
         
     csv_data = []
     for r in filtered_records:
@@ -5145,6 +5191,14 @@ def export_toda_masterlist(route_name: str, status_filter: str = "ALL", current_
         ws['K6'] = f"{current_year}-12-31"
         ws['K6'].font = calibri_11
 
+        # A reader must be able to tell this workbook apart from a full
+        # masterlist: the columns and colours are the same.
+        if wanted_status == "INACTIVE":
+            ws.merge_cells('I8:K8')
+            ws['I8'] = "INACTIVE ONLY: 2+ YEARS NON-RENEWAL AND VACANT"
+            ws['I8'].font = calibri_11_bold
+            ws['I8'].alignment = Alignment(horizontal='center', vertical='center')
+
         for row_num, r_dict in enumerate(csv_data, start=3):
             op_name = str(r_dict["NAME"]).strip()
             issue_date = r_dict["DATE OF RENEWAL"]
@@ -5190,12 +5244,12 @@ def export_toda_masterlist(route_name: str, status_filter: str = "ALL", current_
 
     output.seek(0)
     
-    if status_filter == "ALL":
+    if wanted_status == "ALL":
         filename_str = f"{route_upper} {current_year}.xlsx"
     else:
-        filename_str = f"{route_upper} {current_year} - {status_filter.upper()}.xlsx"
+        filename_str = f"{route_upper} {current_year} - {wanted_status}.xlsx"
 
-    log_action(db, get_full_name(current_user), "EXPORT_MASTERLIST", "0", route_upper, f"Exported {status_filter} Masterlist for {route_upper}")
+    log_action(db, get_full_name(current_user), "EXPORT_MASTERLIST", "0", route_upper, f"Exported {wanted_status} Masterlist for {route_upper}")
     
     headers = {
         'Content-Disposition': f'attachment; filename="{filename_str}"'

@@ -145,7 +145,7 @@ options), pulled in by `vitest@3`, plus a **`next` middleware/proxy bypass**
 critical. All were in the **dev/test toolchain**, not the shipped Tauri bundle,
 but they fail any CI that gates on `npm audit`.
 
-What was done: `vitest` → **v4** (suite re-run, 11/11 at that date; the suite now holds 30 tests), `next` +
+What was done: `vitest` → **v4** (suite re-run, 11/11 at that date; the suite now holds 53 tests), `next` +
 `eslint-config-next` → **16.4.0** (the non-breaking fix for the middleware
 bypass), and `npm audit fix` (non-force). Remaining: **9 high, 0 critical, 0
 moderate** — all in dev-only transitives.
@@ -287,7 +287,7 @@ protection badly. It now states the true inventory — 14 hard-gated Admin endpo
 ## 8. Prioritized gap list
 
 ### DONE this pass
-- ✅ **`vitest@4` upgrade** — cleared the 4 critical / 19 high npm vulns; suite 11/11 at that date (30 tests now).
+- ✅ **`vitest@4` upgrade** — cleared the 4 critical / 19 high npm vulns; suite 11/11 at that date (53 tests now).
 - ✅ **`next` → 16.4.0** — cleared the middleware-bypass critical.
 - ✅ **Updater error message no longer lies** — a missing update package is
   reported as "no update package published for this OS" instead of blaming the
@@ -354,7 +354,7 @@ protection badly. It now states the true inventory — 14 hard-gated Admin endpo
   after 5 min), `failed` when the sidecar terminates or errors mid-boot.
   The login page prefers this real signal and keeps the `/health` polling
   fallback for browser-only contexts (e2e, dev). cargo check exit 0;
-  tsc clean, vitest 11/11 at that date (30 tests now), chromium E2E 4/4 still green.
+  tsc clean, vitest 11/11 at that date (53 tests now), chromium E2E 4/4 still green.
 
 ### Startup and LAN sync pass (2026-12-04)
 

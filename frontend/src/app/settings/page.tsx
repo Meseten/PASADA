@@ -595,7 +595,7 @@ export default function Settings() {
     const confirmed = await confirmDialog({
       mode: "confirm",
       title: "Merge duplicate records",
-      message: `Keep the newest row for each franchise number and retire ${dupInfo.records - dupInfo.count} duplicate row(s). Retired rows are recoverable from the record History and the Inactive list.`,
+      message: `Keep the newest row for each franchise number and retire ${dupInfo.records - dupInfo.count} duplicate row(s). Retired rows are recoverable from the record History and the Activity History.`,
       destructive: true,
       confirmLabel: "Merge duplicates",
     });

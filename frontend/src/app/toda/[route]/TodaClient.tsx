@@ -31,7 +31,24 @@ interface Member {
   issue_date: string;
   valid_until: string;
   is_active: boolean;
+  status?: string;
 }
+
+type MemberStatus = "ACTIVE" | "FLAGGED" | "REVOKED" | "VACANT";
+
+// The server computes the status (attach_status in main.py) for every route
+// row. Trust it, so the page, the Inactive list and the Excel export cannot
+// disagree. The old rule stays as a fallback for an older server.
+const statusOfMember = (m: Member, currentYear: number): MemberStatus => {
+  if (m.status === "ACTIVE" || m.status === "FLAGGED" || m.status === "REVOKED" || m.status === "VACANT") {
+    return m.status;
+  }
+  if (!m.operator_name || m.operator_name.trim() === "") return "VACANT";
+  const issueYear = m.issue_date ? new Date(m.issue_date).getFullYear() : 0;
+  if (m.is_active === false || issueYear <= currentYear - 2) return "REVOKED";
+  if (issueYear === currentYear - 1) return "FLAGGED";
+  return "ACTIVE";
+};
 
 interface LogEntry {
   id: string;
@@ -500,7 +517,7 @@ export default function TodaClient() {
     const ok = await confirmDialog({
       mode: "confirm",
       title: `Delete operator ${member.sbn_no}`,
-      message: "The record moves to the Inactive list. The Undo button brings it back immediately.",
+      message: "The record is removed from the list. The Undo button brings it back immediately.",
       destructive: true,
       confirmLabel: "Delete",
     });
@@ -533,7 +550,7 @@ export default function TodaClient() {
     const ok = await confirmDialog({
       mode: "confirm",
       title: `Delete ${selectedIds.length} selected operator${selectedIds.length === 1 ? "" : "s"}`,
-      message: "The records move to the Inactive list. The Undo button brings them back immediately.",
+      message: "The records are removed from the list. The Undo button brings them back immediately.",
       destructive: true,
       confirmLabel: "Delete",
     });
@@ -1094,17 +1111,7 @@ export default function TodaClient() {
   // useMemo: with thousands of records, the filter and sort must not rerun on
   // unrelated state changes like opening a dialog or toggling a checkbox.
   const filteredMembers = useMemo(() => members.filter(m => {
-    const issueYear = m.issue_date ? new Date(m.issue_date).getFullYear() : 0;
-    const isVacant = !m.operator_name || m.operator_name.trim() === "";
-    
-    let computedStatus = "ACTIVE";
-    if (isVacant) {
-      computedStatus = "VACANT";
-    } else if (m.is_active === false || issueYear <= currentYear - 2) {
-      computedStatus = "REVOKED";
-    } else if (issueYear === currentYear - 1) {
-      computedStatus = "FLAGGED";
-    }
+    const computedStatus = statusOfMember(m, currentYear);
 
     if (statusFilter !== "ALL" && computedStatus !== statusFilter) {
       return false;
@@ -1905,21 +1912,21 @@ export default function TodaClient() {
                   </TableRow>
                 ) : (
                   paginatedMembers.map((member) => {
-                    const issueYear = member.issue_date ? new Date(member.issue_date).getFullYear() : 0;
-                    const isVacant = !member.operator_name || member.operator_name.trim() === "";
+                    const memberStatus = statusOfMember(member, currentYear);
+                    const isVacant = memberStatus === "VACANT";
                     
                     // Status badges speak for themselves; no hover bubbles here
                     // (they poked out of the window and cluttered every row).
                     let rowColor = "hover:bg-muted/30 transition-colors duration-200";
                     let statusBadge = <Badge variant="outline" className="bg-green-500/10 text-green-700 border-green-500/20 dark:text-green-400 font-bold tracking-wide shadow-sm"><CheckCircle className="h-3 w-3 mr-1"/> Active</Badge>;
                     
-                    if (isVacant) {
+                    if (memberStatus === "VACANT") {
                       rowColor = "bg-blue-50/60 dark:bg-blue-950/20 hover:bg-blue-100/80 dark:hover:bg-blue-900/30 transition-colors duration-200";
                       statusBadge = <Badge variant="outline" className="bg-blue-500/10 text-blue-700 border-blue-500/20 dark:text-blue-400 font-bold tracking-wide shadow-sm">VACANT</Badge>;
-                    } else if (member.is_active === false || issueYear <= currentYear - 2) {
+                    } else if (memberStatus === "REVOKED") {
                       rowColor = "bg-red-50/60 dark:bg-red-950/20 hover:bg-red-100/80 dark:hover:bg-red-900/30 transition-colors duration-200";
                       statusBadge = <Badge variant="outline" className="bg-red-500/10 text-red-700 border-red-500/20 dark:text-red-400 font-bold tracking-wide shadow-sm"><XCircle className="h-3 w-3 mr-1"/> Revoked (2+ Yrs)</Badge>;
-                    } else if (issueYear === currentYear - 1) {
+                    } else if (memberStatus === "FLAGGED") {
                       rowColor = "bg-amber-50/60 dark:bg-amber-950/20 hover:bg-amber-100/80 dark:hover:bg-amber-900/30 transition-colors duration-200";
                       statusBadge = <Badge variant="outline" className="bg-amber-500/10 text-amber-700 border-amber-500/20 dark:text-amber-400 font-bold tracking-wide shadow-sm"><AlertCircle className="h-3 w-3 mr-1"/> 1-Year Non-Renewal</Badge>;
                     }

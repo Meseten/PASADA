@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  Activity, AlertTriangle, CheckCircle2, ClipboardCheck, Database, FileUp, History,
+  Activity, AlertTriangle, ArchiveX, CheckCircle2, ClipboardCheck, Database, FileUp, History,
   KeyRound, Loader2, MonitorCog, RefreshCw, RotateCcw, Server, ShieldCheck, Users, X, XCircle,
 } from "lucide-react";
 import { API_URL, fetchWithAuth } from "@/lib/api";
@@ -51,6 +51,130 @@ const TICKET_LABELS: Record<string, string> = {
   record_restore: "Restore records",
   user_deactivate: "Deactivate account",
 };
+
+interface DeletedRecordRow { id: string; sbn_no: string; operator_name: string; route: string; }
+
+// DELETED RECORDS moved here from the Inactive page. They are a recovery list,
+// not archive history, so the Admin Console owns them. The Inactive page keeps
+// only archived operators, with no second table on top of it.
+function DeletedRecordsPanel({ notify }: { notify: (message: string, type?: "success" | "error") => void }) {
+  const [rows, setRows] = useState<DeletedRecordRow[]>([]);
+  const [open, setOpen] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [restoringAll, setRestoringAll] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetchWithAuth(`${API_URL}/api/operators/deleted`);
+      if (res.ok) setRows(await res.json());
+      else notify("Could not load deleted records.", "error");
+    } catch {
+      notify("Network error while loading deleted records.", "error");
+    } finally {
+      setLoading(false);
+      setLoaded(true);
+    }
+  }, [notify]);
+
+  const restoreOne = async (row: DeletedRecordRow) => {
+    setBusyId(row.id);
+    try {
+      const res = await fetchWithAuth(`${API_URL}/api/operators/${encodeURIComponent(row.id)}/restore`, { method: "POST" });
+      if (res.ok) {
+        notify(`Operator ${row.sbn_no} restored. It is back on its TODA page.`, "success");
+        await load();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        notify(err.detail || "Could not restore this record.", "error");
+      }
+    } catch {
+      notify("Network error while restoring.", "error");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const restoreAll = async () => {
+    const typed = await confirmDialog({
+      mode: "prompt",
+      title: "Reason required",
+      message: `This restores all ${rows.length} deleted record(s) right away. The reason is written into the audit log.`,
+      fieldNote: "Shown in Activity History next to the change.",
+    });
+    if (typeof typed !== "string" || !typed.trim()) return;
+    setRestoringAll(true);
+    try {
+      const res = await fetchWithAuth(`${API_URL}/api/restore-records/ticket`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ all: true, override_reason: typed.trim() }),
+        cache: "no-store",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        notify(data.message || "Restored all deleted records.", "success");
+        await load();
+      } else {
+        notify(data.detail || "Could not restore the records.", "error");
+      }
+    } catch {
+      notify("Network error while restoring.", "error");
+    } finally {
+      setRestoringAll(false);
+    }
+  };
+
+  return (
+    <div className="bg-card border border-border rounded-2xl p-6 md:p-8 shadow-sm space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h3 className="text-base font-bold flex items-center gap-2"><ArchiveX className="text-blue-600" size={18} /> Deleted records</h3>
+          <p className="text-xs text-muted-foreground font-medium mt-0.5">
+            Records removed from a TODA page stay here until restored. Nothing is erased.
+            {rows.length > 0 ? ` ${rows.length} waiting.` : ""}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" className="font-bold" onClick={restoreAll} disabled={restoringAll || loading || rows.length === 0}>
+            {restoringAll ? <Loader2 size={14} className="mr-1 animate-spin" /> : <RotateCcw size={14} className="mr-1" />}
+            Restore all
+          </Button>
+          <Button variant="outline" size="sm" className="font-bold" onClick={() => {
+            const next = !open;
+            setOpen(next);
+            // Fetch on first open, from the click, not from an effect.
+            if (next && !loaded) void load();
+          }}>
+            {open ? "Hide" : "Show"}
+          </Button>
+        </div>
+      </div>
+      {open && (loading ? (
+        <p className="text-sm text-muted-foreground font-medium">Loading deleted records…</p>
+      ) : rows.length === 0 ? (
+        <p className="text-sm text-muted-foreground font-medium">Nothing is deleted. Deleted operators appear here.</p>
+      ) : (
+        <ul className="space-y-2">
+          {rows.map(row => (
+            <li key={row.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-background border border-border rounded-xl px-4 py-3">
+              <div className="min-w-0">
+                <p className="text-sm font-bold font-mono">{row.sbn_no}</p>
+                <p className="text-xs font-medium text-muted-foreground">{row.operator_name || "VACANT SLOT"} · {row.route}</p>
+              </div>
+              <Button variant="outline" size="sm" className="font-bold shrink-0" onClick={() => restoreOne(row)} disabled={busyId === row.id}>
+                {busyId === row.id ? <Loader2 size={14} className="mr-1 animate-spin" /> : <RotateCcw size={14} className="mr-1" />}
+                Restore
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ))}
+    </div>
+  );
+}
 
 export default function AdminConsole() {
   const router = useRouter();
@@ -617,6 +741,7 @@ export default function AdminConsole() {
       {/* ADMINISTRATIVE: accounts and templates */}
       {activeTab === "administrative" && (
         <div className="space-y-6" id="admin-panel-administrative" role="tabpanel" aria-labelledby="admin-tab-administrative">
+          <DeletedRecordsPanel notify={showToast} />
           <OfficeAccounts notify={showToast} />
 
           <div className="bg-card border border-border rounded-2xl p-6 md:p-8 shadow-sm space-y-5">

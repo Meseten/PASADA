@@ -52,10 +52,10 @@ PASADA uses a sidecar pattern: the interface is a Tauri 2 desktop app (Next.js f
 | **Records** (`/toda/ROUTE`) | One page per TODA line: the operator registry with edit/renew, certificates, batch printing |
 | **Search** | One search box across every route, with the same edit/preview/history actions as a records page |
 | **Import Records** | Bulk upload of Excel masterlists with deduplication and error logs |
-| **Inactive Operators** | Archive of slots revoked after 2+ years of non-renewal, still printable |
+| **Inactive Operators** | Archive of operators not renewed for 2+ years plus vacant slots, still printable, with sort, route and status filters, search, and an Excel export that follows the filters |
 | **Activity History** | Application-level audit trail of every change: who, what, when, on which route |
 | **My Requests** (`/requests`) | Your own approval requests and their decisions. A Clerk sees only their own filings. An Admin does not get this link and works the whole queue in the Admin Console |
-| **Admin Console** (`/admin`) | Approvals, diagnostics, office accounts, and template replacement. A template upload is refused, with the previous file untouched, when its required placeholders are missing |
+| **Admin Console** (`/admin`) | Approvals, diagnostics, office accounts, template replacement, and the deleted-records list with Restore and Restore all. A template upload is refused, with the previous file untouched, when its required placeholders are missing |
 | **Settings** | Signatory name, saving behavior, PIN, recovery questions, backups, updates, connections |
 
 ## Records and statuses
@@ -85,6 +85,15 @@ SBN stands for **Sangguniang Bayan Number**: the franchise number the municipal 
 - **Row actions**: certificate preview (print or download Word), edit/renew, record history, delete (asks first, undo banner afterwards).
 - **Batch Print**: choose the TODAs and the date window; documents merge into one print job with a live progress card and a Print Ready panel.
 - **Duplicate guard**: downloading the same file twice in a session asks first.
+
+## Inactive page guide
+
+- **Title and contents match**: the page holds operators not renewed for 2 or more years plus vacant slots.
+- **Three filters**: Sort, TODA Route, and Status (All Inactive, 2+ Years Non-Renewal, Vacant Slots). Each option shows its row count.
+- **Search** also matches make, motor number, and chassis number.
+- **Export Excel** writes exactly the rows the three filters and the search show. It is disabled when nothing matches, and the success toast states the row count. The workbook carries an "INACTIVE ONLY" label so it is not mistaken for a full masterlist.
+- **Filters stay in the address bar**, so a refresh or a copied link keeps them. `/` focuses the search box and Alt+E exports.
+- **Deleted records are not here.** They wait in Admin Console > Administrative > Deleted records, where an Admin restores one record or all of them with a typed reason.
 
 ## Dashboard guide
 
@@ -229,6 +238,10 @@ The login screen polls the backend health check and tells you when it is not rea
 
 ### Desktop app
 
+The window opens at 1280x720, maximized, and refuses to shrink below
+1024x640. PASADA has no phone layout: the sidebar stays fixed at every window
+size the app allows.
+
 ```bash
 cd frontend
 npm run tauri dev    # full desktop app with backend sidecar
@@ -247,13 +260,13 @@ A scratch database auto-migrates on first boot; the first account created on it 
 
 ## Packaging and deployment readiness
 
-**Status: hardening release candidate 0.82.16, pending the Windows acceptance run and a CI-built signed package.** The current source tree is 0.82.16 (documentation reviewed December 8, 2026); counts and versions are kept in `AUDIT.md` in the repository root and `CURRENT_STATE.md` one level above it.
+**Status: hardening release candidate 0.82.18, pending the Windows acceptance run and a CI-built signed package.** The current source tree is 0.82.18 (documentation reviewed December 11, 2026); counts and versions are kept in `AUDIT.md` in the repository root and `CURRENT_STATE.md` in this folder.
 
-**Version note.** The latest published release is 0.82.15. CI run 17 attempted 0.82.16 but failed the version guard before building, so no `v0.82.16` tag or release exists. This source tree is stamped 0.82.16. Under the current workflow a push to `main` releases 0.82.17, while a pushed `v0.82.16` tag releases 0.82.16 verbatim.
+**Version note.** `v0.82.18` is the last release cut by the workflow. The patch number is bumped by CI on a push to `main`, not by hand, so do not change it in a feature branch.
 
 Verified working, with evidence in `AUDIT.md`:
 
-- Records, renewals, Change Motor, deletes with undo, edits, certificates, summaries, batch printing, exports: covered by the backend test suite (247 collected, 241 test functions in 23 files) and live click-through. The backend suite ran on December 8, 2026: 246 of 247 passed. The one miss is the write-throughput timing budget (`test_concurrent_write_throughput`, 0.464 s per write against a 0.300 s budget), measured while this desktop was heavily loaded. The 50k cold-stats budget passed on the final run. The assertion was not weakened; the miss is recorded as an environment limit that must be re-benchmarked on the office PCs. The frontend suite passed 51 tests in 12 files on December 8, 2026, and Playwright passed 13 of 13 chromium tests (packaged smoke, five core flows, and the window-size checks) on December 7, 2026. A local security penetration test passed 52 of 52 checks, recorded in `docs/SECURITY_PENTEST.md`.
+- Records, renewals, Change Motor, deletes with undo, edits, certificates, summaries, batch printing, exports: covered by the backend test suite (256 collected, 247 test functions in 24 files) and live click-through. The backend suite ran on December 11, 2026: 256 of 256 passed, using the slower wall-clock limits the release job uses. The frontend suite passed 53 tests in 12 files, `tsc --noEmit` and `eslint src` were clean, and Playwright passed all 15 chromium tests, on the same day. A local security penetration test passed 52 of 52 checks, recorded in `docs/SECURITY_PENTEST.md`.
 - LAN sync: signed discovery and pulls verified end to end, including replay, stale, wrong-secret, and wrong-address refusals. Two real engines on one isolated network segment (no internet at all) discovered each other, auto-paired, and exchanged records in one cycle in both directions, also when one of them advertised a wrong network-card address. The two packaged AppImage builds (0.82.14, built December 5, 2026) were run the same way on that segment with no route off it: they paired in about 2 seconds, both Connections cards showed the other computer, both Test computers now reports said "Connected and trusted", both showed the same cluster fingerprint, and a record created on one arrived on the other in about 2 seconds.
 - Updates: check, background prepare, three install preferences, signature verification; the Rust side is `cargo check`-clean.
 - Both themes fully styled, tooltips and popovers verified against every window edge, no page overflow.

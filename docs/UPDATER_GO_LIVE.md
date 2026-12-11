@@ -3,8 +3,10 @@
 *Re-verified December 6, 2026: the repository is **public** (`https://github.com/Meseten/PASADA`
 answers 200), and the updater manifest is reachable at
 `https://github.com/Meseten/PASADA/releases/latest/download/latest.json`
-(302 to the asset, then 200). The newest published release is **v0.82.16** and
-its manifest still carries **only** `windows-x86_64`.*
+(302 to the asset, then 200). The newest published release when this was re-verified was **v0.82.16** and
+its manifest carried **only** `windows-x86_64`. Check
+`https://github.com/Meseten/PASADA/releases/latest` for the current one before
+a go-live.*
 
 This document records what the update pipeline is, what is verified, and what
 still has to happen before a Linux office machine can update itself.

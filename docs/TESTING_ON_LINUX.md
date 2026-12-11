@@ -81,7 +81,7 @@ December 8, 2026; the current values and the executed results are listed in
 `CURRENT_STATE.md` and `docs/TESTING_AUDIT.md`.
 
 ```bash
-# Backend: 250 collected tests across 23 files (endpoints, PIN pairing, sync
+# Backend: 256 collected tests across 24 files (endpoints, PIN pairing, sync
 # security, business logic, uploads, performance incl. 50k scale, backup
 # restore, protocol version, migration, restore flow). The two performance
 # tests are timing budgets: on a loaded machine they can miss (measured 0.454s
@@ -92,7 +92,7 @@ source venv/bin/activate
 pytest                        # full suite
 pytest --cov                  # with statement coverage report
 
-# Frontend: 51 vitest tests in 12 files (restore UI, pairing panel, API client,
+# Frontend: 53 vitest tests in 12 files (restore UI, pairing panel, API client,
 # session diagnostics, backup snooze, dashboard, ...)
 export PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH"
 cd ../frontend
@@ -102,8 +102,8 @@ npx vitest run
 npx tsc --noEmit
 ```
 
-The main backend test files and what they pin. The suite has 23 files, 241 test functions and
-247 collected items; the table shows the ones that cover the risky paths. SBN below means the
+The main backend test files and what they pin. The suite has 24 files, 247 test functions and
+256 collected items; the table shows the ones that cover the risky paths. SBN below means the
 Sangguniang Bayan Number, the franchise number assigned to one tricycle slot:
 
 | File | Pins |
@@ -240,9 +240,14 @@ them scrolls sideways or puts content outside the window. It also pins the
 two export buttons inside their card at every size, and proves the sidebar
 still navigates at 1024 px, the tightest the window can get.
 
+`e2e/inactive.spec.ts` drives the Inactive page: the three filters, the
+address-bar round trip after a reload, the `/` search shortcut, and Export
+Excel switching itself off when the search matches no row. Both flows passed
+on December 11, 2026 in the full chromium run, together with the other 13.
+
 ```bash
 cd pasada/frontend
-npx playwright test --project=chromium   # 13 tests: 4 packaged smoke + 5 core flows + 4 window tests
+npx playwright test --project=chromium   # 15 tests: 4 packaged smoke + 5 core flows + 4 window + 2 Inactive
 ```
 
 ## 7e. Peer-to-peer sync without internet
@@ -312,9 +317,9 @@ PASADA_E2E_BACKEND_BIN="$PWD/src-tauri/backend/pasada-backend" \
 Run against 0.82.16 on December 7, 2026: 4 passed against the freshly rebuilt
 sidecar (`sha256
 e92f0989cca151a8de925e7eaae7efc58d280fe30ccacae833be329b6e10373a`). The
-full chromium project also passed 13 of 13 (packaged smoke, the five core
-flows including the backup-banner dismissal, and the responsive window
-checks). The `webkit` project needs `npx playwright install webkit` first; the
+full chromium project also passed 13 of 13 on that day (packaged smoke, the five
+core flows including the backup-banner dismissal, and the responsive window
+checks). On December 11, 2026 the full chromium project passed 15 of 15. The `webkit` project needs `npx playwright install webkit` first; the
 machine that built 0.82.14 did not have it, so the WebKit run was not made.
 
 The AppImage window itself can only be checked by eye or by a virtual display.

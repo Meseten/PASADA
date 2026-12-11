@@ -1,6 +1,6 @@
 # Releasing PASADA
 
-*Current version: 0.82.16 (December 8, 2026). The version record and the
+*Current version: 0.82.18 (December 11, 2026). The version record and the
 software counts are listed in `CURRENT_STATE.md` in the repository root.*
 
 **Upgrade the whole office together.** 0.82.16 changed the sync wire format:

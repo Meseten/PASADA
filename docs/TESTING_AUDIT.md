@@ -4,8 +4,9 @@
 **Environment:** Linux development machine; backend Python 3.12 in `pasada/backend/venv`,
 frontend Node 22.23.4 with vitest 4.1.12; isolated `PASADA_DATA_DIR` under `/tmp` for
 every run, never the office database.
-**Version under test at the baseline:** 0.82.14. The current 0.82.16 re-run is in
-section 1A; the November tables below are kept as the historical baseline.
+**Version under test at the baseline:** 0.82.14. The current 0.82.18 re-run is in
+section 1B; the December 7 re-run and the November tables below are kept as
+historical records.
 
 This document records what was actually executed, what each layer covers, and what is
 still unverified. It exists so a reader does not have to take "all tests pass" on trust:
@@ -13,7 +14,36 @@ the commands, timings, and counts below are from the runs of this date.
 
 ---
 
-## 1A. December 7 to 8, 2026 re-run (current)
+## 1B. December 11, 2026 re-run (current)
+
+Executed on the same Linux machine against the 0.82.18 working tree, with the
+suite's own isolated data folder (`tests/conftest.py` sets a temporary
+`PASADA_DATA_DIR` when none is given, so the office database is never touched).
+This is the run `README.md` and `CURRENT_STATE.md` quote.
+
+| Command | Result |
+|---|---|
+| `venv/bin/python -m pytest -q` | **256 passed** of 256 collected, 5 warnings, 482 s, exit 0, with the slower release limits (1000 ms write, 2000 ms stats). |
+| `npx vitest run` | **53 passed** in 12 files, exit 0 |
+| `npx tsc --noEmit` | exit 0 |
+| `npx eslint src` | exit 0 |
+| `PASADA_PENTEST_BASE=http://127.0.0.1:43999 venv/bin/python tests/live_security_pentest.py` | **52/52 passed** against a throwaway loopback instance |
+| `npx playwright test --project=chromium` | **15 passed**, exit 0, against the production static export and a real backend on a scratch data folder |
+
+The earlier run in this pass hit the write-throughput budget once and passed
+when the test ran alone. The final run above uses the same slower limits the
+release job uses, and it passed all 256. The budget is not weakened for local
+runs. Everything passed, including the six inactive-export tests.
+
+The browser suite also ran here: 15 chromium tests, including the two new
+Inactive flows. This run found two order bugs that the release job would have
+hit. The packaged-smoke spec skipped its operator when the Inactive spec had
+created the office first, and the Inactive `/` shortcut lost the focus race to
+the app-wide shortcut. Both are fixed, and the full suite passed after the fix.
+
+---
+
+## 1A. December 7 to 8, 2026 re-run (previous)
 
 Executed on the same Linux machine against the uncommitted 0.82.16 tree, with a
 fresh `PASADA_DATA_DIR=/tmp/pasada-review-db`. This is the run the README and
@@ -91,10 +121,11 @@ clicks when it appeared late. Both are test-harness corrections, not product cha
 
 ---
 
-## 2. Backend inventory (December 8, 2026: 247 collected tests in 23 files)
+## 2. Backend inventory (December 11, 2026: 256 collected tests in 24 files)
 
-The current tree has 23 files and 241 test functions (247 collected); the
-December 7 re-run in section 1A is the authoritative current result. The table
+The current tree has 24 files and 247 test functions (256 collected). The new
+file is `test_inactive_export.py` (6 tests); the December 11 re-run in section 1B
+is the last full-suite result. The table
 below still names the files that existed at the November baseline.
 
 | File | What it pins |
@@ -123,7 +154,7 @@ below still names the files that existed at the November baseline.
 | `live_pairing_test.py`, `live_pin_pairing_test.py` | Two-process pairing drills |
 | `conftest.py` | Shared fixtures and isolated database setup |
 
-Frontend (30 tests, 6 files): API client authorization and error handling, the restore
+Frontend (53 tests, 12 files): API client authorization and error handling, the restore
 UI, the pairing panel, Change-Motor auto-date defaults, and edit-undo behaviour in the
 records client.
 
@@ -207,11 +238,11 @@ exit 0. Nothing was suppressed and no rule was disabled:
 ```bash
 cd pasada/backend
 source venv/bin/activate
-PASADA_DATA_DIR=/tmp/pasada_test pytest -q            # 247 tests, ~12 minutes
+PASADA_DATA_DIR=/tmp/pasada_test pytest -q            # 256 tests, ~9 minutes
 
 cd ../frontend
 export PATH="$HOME/.nvm/versions/node/v22.23.4/bin:$PATH"
-npx vitest run                                        # 30 tests, ~1 minute
+npx vitest run                                        # 53 tests, ~2.5 minutes
 npx tsc --noEmit
 npm run build
 npx playwright test --project=chromium                # 4 flows, ~1 minute

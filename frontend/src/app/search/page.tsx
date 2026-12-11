@@ -325,7 +325,7 @@ function GlobalSearchClient() {
     const ok = await confirmDialog({
       mode: "confirm",
       title: `Delete SBN ${member.sbn_no}`,
-      message: "The record moves to the Inactive list and can be restored there.",
+      message: "The record is removed from the list. Use Undo, or restore it later from its History.",
       destructive: true,
       confirmLabel: "Delete",
     });

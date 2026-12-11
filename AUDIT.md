@@ -6,14 +6,14 @@ Full audit of backend, frontend, security, and data security, performed with the
 
 Sections 1 to 11 below are dated records, kept in the order they were written. This
 block states what is true now. The full table, with the command behind each value,
-is in `../CURRENT_STATE.md`.
+is in `CURRENT_STATE.md`.
 
 | Item | Value |
 |---|---|
 | Application version | 0.82.18 |
 | HTTP endpoints | 89 (41 GET, 35 POST, 10 PUT, 3 DELETE) |
-| Backend tests | 241 test functions (250 collected), in 23 files |
-| Frontend tests | 50, in 11 files |
+| Backend tests | 247 test functions (256 collected), in 24 files |
+| Frontend tests | 53, in 12 files |
 | `main.py` | 5,860 lines |
 
 The endpoint figure was reported as 82 in an earlier draft of this review, then as 81.
@@ -21,6 +21,28 @@ The 82 came from a grep that also matched the `@app.middleware("http")` decorato
 81 was measured before the masterlist export and the backup encryption/verify/
 maintenance routes landed. On November 21 the file registers 89 routes, and the
 middleware decorator is still excluded.
+
+### 0.1 Inactive page pass (December 11, 2026)
+
+The Inactive page was rebuilt after office feedback.
+
+| Change | Detail |
+|---|---|
+| Deleted-records table left the page | It sat against the main table. Deleted records now live in Admin Console > Administrative > Deleted records, with per-row Restore and Restore all (typed reason, written to the audit log). |
+| Status filter added | Sort, TODA Route and Status (All Inactive, 2+ Years, Vacant) sit on one row. Export Excel and Search sit below, like a TODA page. Each option shows its row count. |
+| Export follows the screen | The route, status and search term travel to `/export/masterlist/{route}`. The endpoint accepts `INACTIVE` (revoked plus vacant), labels the sheet "INACTIVE ONLY", and refuses an unknown status with a 400 that lists the allowed values. |
+| Vacant rows labelled right | The Status column reads the server's status, so a vacant slot says Vacant. The date cell reads "Vacant slot", and Word and print are disabled for a slot with no operator. |
+| Smaller fixes | SBN sort uses the SBN number group, filters stay in the address bar, `/` focuses search, Alt+E exports, Export is disabled at zero rows, the duplicate-download guard marks a file only after success, toasts clear the pagination bar, and the success toast reports the row count. |
+| TODA badges read the server's status | A TODA page used to compute the badge, the filter and the row colour with its own rule, so it could disagree with the export. It now trusts `record.status` from the backend, with the old rule kept only as a fallback. |
+| All-routes workbook carries the label | `/export/masterlist-all` accepts `INACTIVE`, writes the same "INACTIVE ONLY" label in `I8:K8` on every sheet, and names the file after the status. An empty filter returns a 404 with a plain message. |
+| Desktop window only | PASADA is a desktop app. The window opens at 1280x720, maximized, and refuses to shrink below 1024x640, so there is no phone layout and no phone-width test. Docs no longer quote 390px or 420px as supported sizes. |
+| End-to-end flow added | `frontend/e2e/inactive.spec.ts` checks the three filters, the address-bar round trip after a reload, the `/` shortcut and the disabled Export on an empty search. Both flows passed on December 11, 2026 in the full 15-test chromium run. |
+
+Verified: `tsc --noEmit` 0, eslint 0, vitest 53/53,
+`backend/tests/test_inactive_export.py` 6/6 inside a full suite run of 256 of
+256 (the slower wall-clock limits the release job uses), Playwright 15/15 in
+chromium, the security harness 52/52, and live browser checks at 1280px in
+light and dark mode plus the Admin Console panel.
 
 ## 1. Fixed in this pass
 
@@ -78,11 +100,11 @@ Third review, driven by office feedback on the previous build. Every fix was ver
 | The Check for Updates button made no promise about what it does and does not do; the office reasonably assumed it downloads. | The button tooltip now states it only asks the releases page whether a newer version exists and downloads nothing; the schedule dropdown's description says the same ("Checking never downloads anything"); the found badge reads "New version found" instead of "ready". |
 | The Connections tab showed a count of connected computers but not which ones. | `/system/network` (already authenticated) supplies the peer IP list; the tab lists each connected computer's IP under the count, with an explanation of why addresses and not names: PASADA never collects names or machine details over the network, a peer is trusted by its cluster secret alone. |
 | The Operator List card on the records page had lost its tooltip entirely after the sidebar tooltip cleanup. | Restored as a short centered bubble on the card title, clear of every window edge (verified by geometry: bubble right edge 541px in a 1440px window). |
-| Activity History toolbar controls did not match the Inactive page's (Export button width, search box width). | Export button is `px-6` (158px wide) on both pages, search box `md:w-72` (288px) on both, filters and search all 44px tall on both. Verified by measuring the live DOM on both pages at 1440px. |
+| Activity History toolbar controls did not match the Inactive page's (Export button width, search box width). | Export button is `px-6` (158px wide) on both pages, search box `md:w-72` (288px) on both, filters and search all 44px tall on both. Verified by measuring the live DOM on both pages at 1440px. (The Inactive header changed on December 11, 2026: three dropdowns on top, Export and Search below. See section 0.1.) |
 | Route Info inputs (dashboard) showed empty boxes with "e.g. 5000" / "e.g. 5.5" placeholders even when the database already had values, inviting the office to re-enter or lose track of what was saved. | New authenticated `GET /route_data/{route_name}` returns the saved population and road length (or explicit `exists: false` when never set, so the ML engine's internal 5000 / 5.0 defaults are never dressed up as office-entered data). The inputs prefill from it on route change and re-sync after a save, and a roundtrip test covers save-then-read (test suite now 47). |
 | README described the update flow only in the security bullet and the Connections tab in one sentence. | New "Keeping PASADA up to date" section (check vs install, all three install options, schedule, signature verification) and an expanded Connections section (what is shown, why addresses and not names). |
 
-Live verification of this pass (scratch stack on port 43889, browser session at 1440px and 390px): sidebar and page overflow zero on every visited page; tooltip poke-scan clean with 13-16 bubbles per page; Route Info prefill showed the DB values, a save through the UI persisted 6000 / 6.5 and the inputs re-synced to exactly those values; Connections tab rendered the machine IP, port, count, and empty-peer state; records page carried the restored Operator List tooltip; logs and inactive toolbars measured pixel-identical (44px controls throughout). Full battery: pytest 47/47, vitest 8/8, `tsc --noEmit` clean, `next build` clean, `cargo check` clean (11m 39s).
+Live verification of this pass (scratch stack on port 43889, browser session at 1440px and 390px; a 390px phone width was measured then, but PASADA now has a 1024x640 minimum window and no phone layout, so that size is no longer supported): sidebar and page overflow zero on every visited page; tooltip poke-scan clean with 13-16 bubbles per page; Route Info prefill showed the DB values, a save through the UI persisted 6000 / 6.5 and the inputs re-synced to exactly those values; Connections tab rendered the machine IP, port, count, and empty-peer state; records page carried the restored Operator List tooltip; logs and inactive toolbars measured pixel-identical (44px controls throughout). Full battery: pytest 47/47, vitest 8/8, `tsc --noEmit` clean, `next build` clean, `cargo check` clean (11m 39s).
 
 ## 4. Fourth pass, September 27, 2026 (visibility, orientation, and computer names)
 
@@ -109,8 +131,8 @@ Fifth review from office feedback on the previous build, verified live on the sc
 | Finding | Fix |
 |---------|-----|
 | Dropdown text was unreadable: the closed select is styled with theme tokens, but the OPEN list is drawn by the browser with its own defaults, which came out white-on-white in dark mode (and washed out on some Windows builds in light mode). | Global fix in `globals.css`: option colors are pinned to the popover tokens (`background-color: var(--popover); color: var(--popover-foreground)`) so they flip with the theme, and `color-scheme: light` / `dark` is declared per theme so every native part (option list, scrollbar, date picker) follows. Verified live in dark mode: options render light text on a dark list, readable; light mode renders dark text on white. |
-| The Activity History top controls were crooked and not the same size as the Inactive page's: the logs page staggered its controls across two rows with fixed-width (`w-48`) dropdowns while Inactive lays everything out in one natural row. | The logs toolbar was rebuilt as a single `flex-wrap` row copied from the Inactive page: route filter, action filter, Export Excel, and search box in one line, all `h-11`, same borders and shadows, wrapping naturally on narrow windows. Verified by DOM measurement: both pages have identical control heights (44px), identical one-row layout, and the search box at the same width class. |
-| Some tooltips were still out of frame: the Inactive page's row action button sits at the table's right edge, so its centered bubble poked past the window (the records page's row actions had already been switched to right-aligned bubbles, the Inactive one was missed). | The Inactive view button's bubble is now right-aligned like the records page's. Live poke-scan after the fix: dashboard 13/0, logs 3/0, records 208/0, search 2/0, inactive 53/0 bad bubbles. |
+| The Activity History top controls were crooked and not the same size as the Inactive page's: the logs page staggered its controls across two rows with fixed-width (`w-48`) dropdowns while Inactive lays everything out in one natural row. | The logs toolbar was rebuilt as a single `flex-wrap` row copied from the Inactive page: route filter, action filter, Export Excel, and search box in one line, all `h-11`, same borders and shadows, wrapping naturally on narrow windows. Verified by DOM measurement: both pages had identical control heights (44px) and a one-row layout at the time. (The Inactive header moved to two rows on December 11, 2026; the Activity History toolbar is unchanged. See section 0.1.) |
+| Some tooltips were still out of frame: the Inactive page's row action button sits at the table's right edge, so its centered bubble poked past the window (the records page's row actions had already been switched to right-aligned bubbles, the Inactive one was missed). | The Inactive view button's bubble is now right-aligned like the records page's. Live poke-scan after the fix: dashboard 13/0, logs 3/0, records 208/0, search 2/0, inactive 53/0 bad bubbles. The Inactive page was rebuilt on December 11, 2026 and now carries one toolbar bubble (Export) plus one per row (View), which is 51 bubbles at 50 rows per page. That figure is counted from the controls, not from a fresh poke-scan. |
 | The network broadcast name was described as a computer name with a hostname fallback; the user wanted the signed-in USER's account name instead. | The frontend now announces the signed-in account's name automatically right after login (and on account switch, cleared on logout); the Settings field label now reads "Name other computers see (follows the signed-in account)"; the pre-login fallback is the neutral string "PASADA", never the PC hostname (new test `test_computer_name_never_defaults_to_hostname`; suite now 49). The set-name endpoint remains authenticated. |
 
 Live verification of this pass: scratch stack on 43889 signed in as the test account, which immediately broadcast that account name (verified on disk and in `/system/network`); dropdown option colors measured in both themes; logs and inactive toolbars measured control-by-control; tooltip poke-scan clean on dashboard, logs, records, search, settings, and inactive at 1440px. Full battery: pytest 49/49, vitest 8/8, `tsc --noEmit` clean, `next build` clean.
@@ -353,6 +375,8 @@ A live penetration test ran against an isolated loopback instance, not the offic
 
 The final harness passes 52 of 52 checks. Every high finding in the table is fixed. No critical finding was confirmed. The project is not ISO/IEC 25010 certified and does not claim to be. `docs/CERTIFICATION_READINESS.md` lists the external evidence still required: Windows UAT, independent penetration testing, Authenticode signing, a customer-signed requirements baseline, and an accredited certification audit.
 
-The backend suite now contains 247 collected tests in 23 files. On the final run 246 passed and one load-sensitive timing budget failed (write throughput). The 50k cold-stats budget passed. Both thresholds are unchanged.
+The backend suite now contains 256 collected tests in 24 files. The December 11, 2026 run passed 256 of 256 with the slower wall-clock limits the release job uses (1000 ms write, 2000 ms stats). The local limits stay strict at 300 ms and 500 ms.
+
+Known limitation, not fixed by design: deleted records stay in the `franchise_records` table with `is_deleted` set, and no retention rule purges them. They are hidden from every list and export, but the table grows with every delete. A purge needs an office policy decision (how long a delete must stay recoverable), so it is left to that decision rather than guessed. The 404 on an export with no matching row is also deliberate: the Export button is disabled at zero rows, and the message names the filters to change. An empty workbook would look like a successful report of zero operators.
 
 The ML engine is covered by `docs/ML_MODEL_CARD.md` and 15 passing tests. It is a KMeans grouping of route density, not a predictive model, and it is not retrained automatically.

@@ -39,11 +39,14 @@ async function seedOffice(request: APIRequestContext): Promise<void> {
   const token = (await login.json()).access_token as string;
   const auth = { Authorization: `Bearer ${token}` };
 
-  if (!signup.ok()) return; // already seeded by an earlier project
+  if (signup.ok()) {
+    const bootstrap = await request.post(`${API}/admin/bootstrap`, { data: { password: ADMIN.pass }, headers: auth });
+    expect(bootstrap.ok(), "bootstrap should promote the first account to Admin").toBeTruthy();
+  }
 
-  const bootstrap = await request.post(`${API}/admin/bootstrap`, { data: { password: ADMIN.pass }, headers: auth });
-  expect(bootstrap.ok(), "bootstrap should promote the first account to Admin").toBeTruthy();
-
+  // Every spec file shares one data dir, and whichever file runs first owns
+  // the signup. The operator is therefore seeded on every run, not only on
+  // the run that created the office; an existing row answers 400 or 409.
   const operator = await request.post(`${API}/api/operators`, {
     data: {
       operator_name: OPERATOR, route: ROUTE, address: "SMOKE TEST ROAD",
@@ -51,7 +54,7 @@ async function seedOffice(request: APIRequestContext): Promise<void> {
     },
     headers: auth,
   });
-  expect(operator.ok(), "seeding the smoke operator should succeed").toBeTruthy();
+  expect([200, 400, 409], `seeding the smoke operator should succeed or already exist (got ${operator.status()})`).toContain(operator.status());
 }
 
 async function loginViaUi(page: Page): Promise<void> {

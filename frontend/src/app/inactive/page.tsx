@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
-import { ArchiveX, AlertTriangle, Loader2, Download, Eye, FileText, Printer, ArrowUpDown, Filter, Shield, X, CheckCircle2, XCircle, Undo2, ChevronUp, ChevronDown } from "lucide-react";
-import { confirmDialog } from "@/components/ui/confirm-dialog";
+import { useEffect, useState, useCallback, useRef } from "react";
+import { ArchiveX, AlertTriangle, Loader2, Download, Eye, FileText, Printer, ArrowUpDown, Filter, Shield, Tags, X, CheckCircle2, XCircle } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,7 +9,6 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { API_URL, fetchWithAuth } from "@/lib/api";
 import { loadJson } from "@/lib/load";
-import { useStoredString } from "@/lib/client-store";
 
 
 interface FranchiseRecord {
@@ -26,7 +24,28 @@ interface FranchiseRecord {
     issue_date: string;
     valid_until: string;
     is_active: boolean;
+    status?: string;
 }
+
+// The archive holds two kinds of rows: a slot with no operator (VACANT) and
+// an operator who stopped renewing (REVOKED). The table and the filter use the
+// same rule, so a vacant row is never labelled Revoked.
+type InactiveStatus = "REVOKED" | "VACANT";
+
+const statusOf = (record: FranchiseRecord): InactiveStatus => {
+    // The server already computed the status. Trust it, and keep the old rule
+    // only as a fallback, so the page and the export cannot drift apart.
+    if (record.status === "VACANT" || record.status === "REVOKED") return record.status;
+    return !record.operator_name || record.operator_name.trim() === "" ? "VACANT" : "REVOKED";
+};
+
+// The SBN number is the group before the optional year suffix: BBS-004-22
+// sorts by 004, and CO1TODA-004-22 sorts by 004 too. The old parser used the
+// first number in the text and sorted CO1TODA rows by the 1 in the code.
+const sbnNumber = (sbn: string | null | undefined): number => {
+    const match = String(sbn || "").match(/-(\d+)(?:-\d{2})?$/);
+    return match ? parseInt(match[1], 10) : 999999;
+};
 
 interface Toast {
     id: number;
@@ -38,6 +57,7 @@ export default function InactiveLines() {
     const [records, setRecords] = useState<FranchiseRecord[]>([]);
     const [search, setSearch] = useState("");
     const [routeFilter, setRouteFilter] = useState("ALL");
+    const [statusFilter, setStatusFilter] = useState("ALL");
     const [sortBy, setSortBy] = useState("ROUTE_ASC");
     const [loading, setLoading] = useState(true);
     const [isExporting, setIsExporting] = useState(false);
@@ -53,19 +73,7 @@ export default function InactiveLines() {
     const [rowsPerPage, setRowsPerPage] = useState(50);
     const [isViewOpen, setIsViewOpen] = useState(false);
     const [viewMember, setViewMember] = useState<FranchiseRecord | null>(null);
-
-    // DELETED RECORDS (trash bin). Every record deleted here lands in
-    // /api/operators/deleted and stays recoverable until restored. This UI is
-    // what used to be missing: the backend could restore records and even
-    // file restore tickets, but no screen exposed either path, so a record
-    // deleted yesterday (after closing the app) was unreachable from the UI.
-    const [deletedRecords, setDeletedRecords] = useState<FranchiseRecord[]>([]);
-    const [deletedOpen, setDeletedOpen] = useState(false);
-    const [deletedLoading, setDeletedLoading] = useState(false);
-    const [deletedLoaded, setDeletedLoaded] = useState(false);
-    const [restoringId, setRestoringId] = useState<string | null>(null);
-    const [filingRestore, setFilingRestore] = useState(false);
-    const isAdmin = useStoredString(["pasada_role"], "")[0] === "Admin";
+    const searchInputRef = useRef<HTMLInputElement>(null);
 
     const showToast = useCallback((message: string, type: 'success' | 'error' = 'success') => {
         const id = Date.now();
@@ -75,27 +83,20 @@ export default function InactiveLines() {
         }, 4000);
     }, []);
 
-    const executeDownloadWithGuard = (filename: string, action: () => void) => {
+    // A file counts as downloaded only after the action reports success, so a
+    // failed export does not make the next click ask "Download again?".
+    const executeDownloadWithGuard = (filename: string, action: () => Promise<boolean> | boolean) => {
+        const run = async () => {
+            const ok = await action();
+            if (ok) setDownloadedFiles(prev => new Set(prev).add(filename));
+        };
         if (downloadedFiles.has(filename)) {
-            setPendingDownload({ name: filename, action });
+            setPendingDownload({ name: filename, action: () => { void run(); } });
             setDupModalOpen(true);
         } else {
-            action();
-            setDownloadedFiles(prev => new Set(prev).add(filename));
+            void run();
         }
     };
-
-    // A 4xx/5xx is not a network failure and stays quiet; only an unreachable
-    // server is logged and reported.
-    const fetchInactive = useCallback(async () => {
-        const result = await loadJson<FranchiseRecord[]>(`${API_URL}/franchise/status/inactive`);
-        if (result.kind === "ok") setRecords(result.data);
-        else if (result.kind === "unreachable") {
-            console.error("Failed to fetch inactive records", result.error);
-            showToast("Failed to fetch inactive records.", "error");
-        }
-        setLoading(false);
-    }, [showToast]);
 
     useEffect(() => {
         let cancelled = false;
@@ -115,7 +116,7 @@ export default function InactiveLines() {
     // React's documented "adjusting state when props change" pattern: the page
     // resets to the first one while rendering after a filter change, instead of
     // in an effect that would render the old page first.
-    const filterKey = `${search}\u0000${routeFilter}\u0000${sortBy}`;
+    const filterKey = `${search}\u0000${routeFilter}\u0000${statusFilter}\u0000${sortBy}`;
     const [lastFilterKey, setLastFilterKey] = useState(filterKey);
     if (filterKey !== lastFilterKey) {
         setLastFilterKey(filterKey);
@@ -126,12 +127,16 @@ export default function InactiveLines() {
 
     const filteredRecords = records.filter(r => {
         if (routeFilter !== "ALL" && r.route !== routeFilter) return false;
+        if (statusFilter !== "ALL" && statusOf(r) !== statusFilter) return false;
         const term = search.toLowerCase();
         return (
             r.operator_name?.toLowerCase().includes(term) ||
             r.sbn_no?.toLowerCase().includes(term) ||
             r.route?.toLowerCase().includes(term) ||
-            r.plate_no?.toLowerCase().includes(term)
+            r.plate_no?.toLowerCase().includes(term) ||
+            r.motor_no?.toLowerCase().includes(term) ||
+            r.chassis_no?.toLowerCase().includes(term) ||
+            r.make?.toLowerCase().includes(term)
         );
     });
 
@@ -139,8 +144,8 @@ export default function InactiveLines() {
         if (sortBy === "ROUTE_ASC") {
             const cmp = (a.route || "").localeCompare(b.route || "");
             if (cmp !== 0) return cmp;
-            const numA = parseInt((a.sbn_no.match(/\d+/) || ["999999"])[0], 10);
-            const numB = parseInt((b.sbn_no.match(/\d+/) || ["999999"])[0], 10);
+            const numA = sbnNumber(a.sbn_no);
+            const numB = sbnNumber(b.sbn_no);
             return numA - numB;
         }
         if (sortBy === "YEAR_NEWEST") {
@@ -154,8 +159,8 @@ export default function InactiveLines() {
             return dateA - dateB;
         }
         if (sortBy === "SBN_ASC") {
-            const numA = parseInt((a.sbn_no.match(/\d+/) || ["999999"])[0], 10);
-            const numB = parseInt((b.sbn_no.match(/\d+/) || ["999999"])[0], 10);
+            const numA = sbnNumber(a.sbn_no);
+            const numB = sbnNumber(b.sbn_no);
             return numA - numB;
         }
         if (sortBy === "NAME_ASC") {
@@ -180,119 +185,18 @@ export default function InactiveLines() {
         setIsViewOpen(true);
     };
 
-    const fetchDeleted = useCallback(async () => {
-        setDeletedLoading(true);
-        try {
-            const res = await fetchWithAuth(`${API_URL}/api/operators/deleted`);
-            if (res.ok) setDeletedRecords(await res.json());
-            else showToast("Failed to load deleted records.", "error");
-        } catch {
-            showToast("Network error while loading deleted records.", "error");
-        } finally {
-            setDeletedLoading(false);
-            setDeletedLoaded(true);
-        }
-    }, [showToast]);
-
-    const toggleDeleted = () => {
-        const next = !deletedOpen;
-        setDeletedOpen(next);
-        // Fetch the trash bin the first time it is shown, not on every page
-        // load — the list is usually empty and the extra request is noise.
-        if (next && !deletedLoaded) fetchDeleted();
-    };
-
-    const handleRestoreOne = async (record: FranchiseRecord) => {
-        setRestoringId(record.id);
-        try {
-            const res = await fetchWithAuth(`${API_URL}/api/operators/${encodeURIComponent(record.id)}/restore`, { method: "POST" });
-            if (res.ok) {
-                showToast(`Operator ${record.sbn_no} restored. It is back on its TODA page.`, "success");
-                await Promise.all([fetchDeleted(), fetchInactive()]);
-            } else {
-                const err = await res.json().catch(() => ({}));
-                showToast(err.detail || "Failed to restore this record.", "error");
-            }
-        } catch {
-            showToast("Network error while trying to restore.", "error");
-        } finally {
-            setRestoringId(null);
-        }
-    };
-
-    // Bring back EVERY deleted record. Single-key rule (2026-10-14): the Admin
-    // executes directly and types a written reason that goes into the audit
-    // log; a Clerk files a restore ticket that waits on the Admin page.
-    // Both roles hit the same /api/restore-records/ticket endpoint — the
-    // backend branches on the role and enforces the reason requirement.
-    const handleRequestRestoreAll = async () => {
-        const role = localStorage.getItem("pasada_role") || "";
-        if (role === "Admin") {
-            const typed = await confirmDialog({
-                mode: "prompt",
-                title: "Reason required",
-                message: `This restores ALL ${deletedRecords.length} deleted record(s) right away, and the reason is written into the audit log.`,
-                fieldNote: "Shown in Activity History next to the change.",
-            });
-            if (typeof typed !== "string" || !typed.trim()) return;
-            setFilingRestore(true);
-            try {
-                const res = await fetchWithAuth(`${API_URL}/api/restore-records/ticket`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ all: true, override_reason: typed.trim() }),
-                    cache: "no-store",
-                });
-                const data = await res.json().catch(() => ({}));
-                if (res.ok) {
-                    showToast(data.message || "Restored all deleted records.", "success");
-                    await Promise.all([fetchDeleted(), fetchInactive()]);
-                } else {
-                    showToast(data.detail || "Failed to restore the records.", "error");
-                }
-            } catch {
-                showToast("Network error while restoring.", "error");
-            } finally {
-                setFilingRestore(false);
-            }
-            return;
-        }
-        const ok = await confirmDialog({
-            mode: "confirm",
-            title: "File restore request",
-            message: `Sends the Admin a request to bring back ALL ${deletedRecords.length} deleted record(s). Nothing is restored until the Admin approves it on the Admin page.`,
-            confirmLabel: "File the request",
-        });
-        if (!ok) return;
-        setFilingRestore(true);
-        try {
-            const res = await fetchWithAuth(`${API_URL}/api/restore-records/ticket`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ all: true }),
-                cache: "no-store",
-            });
-            const data = await res.json().catch(() => ({}));
-            if (res.ok) {
-                showToast(data.message || "Restore request sent to the Admin for approval.", "success");
-            } else {
-                showToast(data.detail || "Failed to file the restore request.", "error");
-            }
-        } catch {
-            showToast("Network error while filing the restore request.", "error");
-        } finally {
-            setFilingRestore(false);
-        }
-    };
-
-    const executeExport = async () => {
+    const executeExport = async (filename: string): Promise<boolean> => {
         setIsExporting(true);
-        const year = new Date().getFullYear();
-        const routePrefix = routeFilter === "ALL" ? "ALL_ROUTES" : routeFilter;
-        const filename = `${routePrefix} ${year} - REVOKED.xlsx`;
-        
+        // INACTIVE asks the backend for both archived statuses, so "All
+        // Inactive" exports every row the page shows. The search term travels
+        // with it, so the file matches the screen.
+        const statusParam = statusFilter === "ALL" ? "INACTIVE" : statusFilter;
+        const params = new URLSearchParams({ status_filter: statusParam });
+        if (search.trim()) params.set("search", search.trim());
+        const count = filteredRecords.length;
+
         try {
-            const response = await fetchWithAuth(`${API_URL}/export/masterlist/${routeFilter}?status_filter=REVOKED`);
+            const response = await fetchWithAuth(`${API_URL}/export/masterlist/${encodeURIComponent(routeFilter)}?${params.toString()}`);
             if (response.ok) {
                 const blob = await response.blob();
                 const url = window.URL.createObjectURL(blob);
@@ -306,32 +210,42 @@ export default function InactiveLines() {
                     document.body.removeChild(a);
                     window.URL.revokeObjectURL(url);
                 }, 1000);
-                
+
                 setExportSuccess(true);
-                showToast("Inactive masterlist exported successfully.", "success");
+                showToast(`${count} record(s) exported to ${filename}.`, "success");
                 setTimeout(() => setExportSuccess(false), 2000);
-            } else {
-                showToast("Failed to export inactive records.", "error");
+                return true;
             }
+            const err = await response.json().catch(() => ({}));
+            showToast(err.detail || "Failed to export inactive records.", "error");
+            return false;
         } catch {
             showToast("Network error while exporting.", "error");
+            return false;
         } finally {
             setIsExporting(false);
         }
     };
 
     const handleExportInactive = () => {
+        if (filteredRecords.length === 0) {
+            showToast("Nothing to export. Change the filters or clear the search.", "error");
+            return;
+        }
         const year = new Date().getFullYear();
         const routePrefix = routeFilter === "ALL" ? "ALL_ROUTES" : routeFilter;
-        const filename = `${routePrefix} ${year} - REVOKED.xlsx`;
-        executeDownloadWithGuard(filename, executeExport);
+        const statusSuffix = statusFilter === "ALL"
+            ? "INACTIVE"
+            : statusFilter === "REVOKED" ? "2+ YEARS NON-RENEWAL" : "VACANT";
+        const filename = `${routePrefix} ${year} - ${statusSuffix}.xlsx`;
+        executeDownloadWithGuard(filename, () => executeExport(filename));
     };
 
     const handleDownloadWord = (member: FranchiseRecord) => {
         if (isDownloadingId) return;
         const filename = `${member.sbn_no}.docx`;
         
-        const action = async () => {
+        const action = async (): Promise<boolean> => {
             setIsDownloadingId(member.id);
             try {
                 const response = await fetchWithAuth(`${API_URL}/franchise/download/word/${member.id}`, { method: 'POST' });
@@ -351,12 +265,14 @@ export default function InactiveLines() {
                     setWordSuccessId(member.id);
                     showToast(`${filename} downloaded successfully.`, "success");
                     setTimeout(() => setWordSuccessId(null), 2000);
-                } else {
-                    showToast(`Failed to download ${filename}.`, "error");
+                    return true;
                 }
+                showToast(`Failed to download ${filename}.`, "error");
+                return false;
             } catch (error) {
                 console.error("Download Error", error);
                 showToast("Network error while downloading Word file.", "error");
+                return false;
             } finally {
                 setIsDownloadingId(null);
             }
@@ -449,6 +365,59 @@ export default function InactiveLines() {
       </div>
     );
 
+    // Filters in the address bar: a refresh or a copied link keeps the route,
+    // status, sort and search. Read once on mount, then replace the URL.
+    useEffect(() => {
+        const params = new URLSearchParams(window.location.search);
+        const route = params.get("route");
+        const status = params.get("status");
+        const sort = params.get("sort");
+        const term = params.get("q");
+        // The address bar is external state. Apply it just after the first
+        // paint so the server HTML and the first client render still match.
+        queueMicrotask(() => {
+            if (route) setRouteFilter(route);
+            if (status === "REVOKED" || status === "VACANT") setStatusFilter(status);
+            if (sort) setSortBy(sort);
+            if (term) setSearch(term);
+        });
+    }, []);
+
+    useEffect(() => {
+        const params = new URLSearchParams();
+        if (routeFilter !== "ALL") params.set("route", routeFilter);
+        if (statusFilter !== "ALL") params.set("status", statusFilter);
+        if (sortBy !== "ROUTE_ASC") params.set("sort", sortBy);
+        if (search.trim()) params.set("q", search.trim());
+        const query = params.toString();
+        window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
+    }, [routeFilter, statusFilter, sortBy, search]);
+
+    // "/" focuses the search box and Alt+E exports, like a TODA page. The
+    // effect re-binds each render so the handlers stay current.
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            const el = document.activeElement;
+            const isTyping = el?.tagName === "INPUT" || el?.tagName === "TEXTAREA" || el?.tagName === "SELECT" ||
+                (el as HTMLElement)?.isContentEditable;
+            const hasDialog = document.querySelector('[role="dialog"]') !== null;
+            if (e.key === "/" && !isTyping && !hasDialog) {
+                e.preventDefault();
+                searchInputRef.current?.focus();
+            }
+            if (e.altKey && e.key.toLowerCase() === "e" && !hasDialog) {
+                e.preventDefault();
+                handleExportInactive();
+            }
+        };
+        // Capture phase: this effect re-binds on every render, so a bubble
+        // listener would sit after the app shell's own "/" handler and lose
+        // the focus to the global search box. Capture always runs first, and
+        // the shell's handler then sees a focused input and stands down.
+        window.addEventListener("keydown", onKeyDown, true);
+        return () => window.removeEventListener("keydown", onKeyDown, true);
+    });
+
     return (
         <div className="p-6 md:p-8 animate-in fade-in duration-500 min-h-screen bg-muted/5">
             
@@ -457,18 +426,19 @@ export default function InactiveLines() {
                 <div className="flex items-center gap-3 min-w-0">
                     <ArchiveX className="w-8 h-8 text-red-600 shrink-0" />
                     <div className="min-w-0">
-                        <h1 className="text-3xl font-black tracking-tight break-words">2+ Years Non-Renewal / Inactive</h1>
-                        <p className="text-muted-foreground mt-1 font-medium">Historical archive of operators with 2 or more years of non-renewal.</p>
+                        <h1 className="text-3xl font-black tracking-tight break-words">Inactive Operators</h1>
+                        <p className="text-muted-foreground mt-1 font-medium">Operators not renewed for 2 or more years, plus vacant slots.</p>
                     </div>
                 </div>
                 
-                {/* Two rows by two columns, matching the Activity History page
-                    exactly: top row both dropdowns (Sort / All TODA Routes),
-                    bottom row Export Excel and Search. Same width, same size,
-                    same placement on both pages. */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full 2xl:w-[42rem] min-w-0 md:ml-auto">
+                {/* Same controls as a TODA page, in two rows: the dropdowns
+                    on top (Sort / TODA Route / Status), then Export Excel and
+                    Search. The TODA page's Refresh DB, Batch Print and Add
+                    Operator do not apply to an archive. */}
+                <div className="flex flex-col gap-3 w-full 2xl:w-[46rem] min-w-0 md:ml-auto">
+                    <div className="flex flex-col sm:flex-row items-stretch gap-3 w-full">
                     {/* SORT BY DROPDOWN */}
-                    <div className="flex items-center gap-1.5 bg-background border border-border/60 rounded-lg px-3 h-11 shadow-sm">
+                    <div className="flex flex-1 items-center gap-1.5 bg-background border border-border/60 rounded-lg px-3 h-11 shadow-sm min-w-0">
                         <ArrowUpDown className="h-4 w-4 text-muted-foreground shrink-0" />
                         <select
                             value={sortBy}
@@ -484,33 +454,52 @@ export default function InactiveLines() {
                     </div>
 
                     {/* FILTER BY TODA ROUTE */}
-                    <div className="flex items-center gap-1.5 bg-background border border-border/60 rounded-lg px-3 h-11 shadow-sm">
+                    <div className="flex flex-1 items-center gap-1.5 bg-background border border-border/60 rounded-lg px-3 h-11 shadow-sm min-w-0">
                         <Filter className="h-4 w-4 text-muted-foreground shrink-0" />
                         <select
                             value={routeFilter}
                             onChange={(e) => setRouteFilter(e.target.value)}
                             className="bg-transparent text-sm font-bold focus:outline-none cursor-pointer text-foreground w-full min-w-0"
                         >
-                            <option value="ALL">All TODA Routes</option>
+                            <option value="ALL">All TODA Routes ({records.length})</option>
                             {uniqueRoutes.map(r => (
-                                <option key={r} value={r}>{r}</option>
+                                <option key={r} value={r}>{`${r} (${records.filter(x => x.route === r).length})`}</option>
                             ))}
                         </select>
                     </div>
 
-                    <Button variant="outline" onClick={handleExportInactive} disabled={isExporting} className="shadow-sm hover:shadow-md transition-all duration-300 h-11 rounded-lg font-bold border-border/60 bg-background text-emerald-600 w-full" data-tip="Downloads the inactive list as an Excel file. Only the records matching the TODA route filter above are included.">
+                    {/* STATUS FILTER, same idea as a TODA page but limited to
+                        the two statuses this archive can hold. */}
+                    <div className="flex flex-1 items-center gap-1.5 bg-background border border-border/60 rounded-lg px-3 h-11 shadow-sm min-w-0">
+                        <Tags className="h-4 w-4 text-muted-foreground shrink-0" />
+                        <select
+                            value={statusFilter}
+                            onChange={(e) => setStatusFilter(e.target.value)}
+                            className="bg-transparent text-sm font-bold focus:outline-none cursor-pointer text-foreground w-full min-w-0"
+                        >
+                            <option value="ALL">{`All Inactive (${records.length})`}</option>
+                            <option value="REVOKED">{`2+ Years Non-Renewal (${records.filter(x => statusOf(x) === "REVOKED").length})`}</option>
+                            <option value="VACANT">{`Vacant Slots (${records.filter(x => statusOf(x) === "VACANT").length})`}</option>
+                        </select>
+                    </div>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row items-stretch gap-3 w-full">
+                    <Button variant="outline" onClick={handleExportInactive} disabled={isExporting || filteredRecords.length === 0} className="shadow-sm hover:shadow-md transition-all duration-300 h-11 rounded-lg font-bold border-border/60 bg-background text-emerald-600 w-full sm:w-auto shrink-0 px-6" data-tip="Downloads the inactive list as an Excel file. Only the records matching the route, status and search above are included. (Alt+E)">
                         {isExporting ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : exportSuccess ? <CheckCircle2 className="mr-2 h-5 w-5 text-emerald-500" /> : <Download className="mr-2 h-5 w-5" />}
                         Export Excel
                     </Button>
 
-                    <div className="relative group">
+                    <div className="relative group flex-1 min-w-0">
                         <Input
+                            ref={searchInputRef}
                             type="search"
                             placeholder="Search Operator, SBN..."
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
                             className="h-11 bg-card border-border/50 focus:bg-background rounded-lg shadow-sm font-medium w-full"
                         />
+                    </div>
                     </div>
                 </div>
             </div>
@@ -520,7 +509,7 @@ export default function InactiveLines() {
                 <DialogContent className="sm:max-w-[550px] shadow-2xl rounded-2xl">
                     <DialogHeader>
                         <DialogTitle className="text-2xl font-bold flex items-center gap-2">
-                            <Shield className="h-6 w-6 text-red-600" /> Inactive Operator Profile
+                            <Shield className="h-6 w-6 text-red-600" /> {viewMember && statusOf(viewMember) === "VACANT" ? "Vacant Slot" : "Inactive Operator Profile"}
                         </DialogTitle>
                         <DialogDescription>
                             Archived municipal tricycle franchise record details.
@@ -569,7 +558,9 @@ export default function InactiveLines() {
 
                             <div className="flex justify-between items-center px-4 py-3 bg-muted/30 border border-border rounded-xl text-xs font-bold text-muted-foreground">
                                 <span>Last Renewal Date: <span className="text-foreground">{formatSafeDate(viewMember.issue_date)}</span></span>
-                                <Badge variant="outline" className="text-red-600 border-red-300 bg-red-50 font-bold">2+ Years Non-Renewal</Badge>
+                                <Badge variant="outline" className={viewMember && statusOf(viewMember) === "VACANT" ? "text-blue-600 border-blue-300 bg-blue-50 font-bold" : "text-red-600 border-red-300 bg-red-50 font-bold"}>
+                                    {viewMember && statusOf(viewMember) === "VACANT" ? "Vacant Slot" : "2+ Years Non-Renewal"}
+                                </Badge>
                             </div>
                         </div>
                     )}
@@ -580,7 +571,8 @@ export default function InactiveLines() {
                                 <Button 
                                     variant="outline" 
                                     onClick={() => handleDownloadWord(viewMember)} 
-                                    disabled={isDownloadingId === viewMember.id}
+                                    disabled={isDownloadingId === viewMember.id || statusOf(viewMember) === "VACANT"}
+                                    title={statusOf(viewMember) === "VACANT" ? "A vacant slot has no operator to print." : undefined}
                                     className="font-bold"
                                 >
                                     {isDownloadingId === viewMember.id ? (
@@ -592,7 +584,7 @@ export default function InactiveLines() {
                                     )}
                                     Download Word File
                                 </Button>
-                                <Button onClick={() => handleNativePrint(viewMember)} disabled={isPrinting === viewMember.id} className="font-bold bg-blue-600 hover:bg-blue-700 text-white">
+                                <Button onClick={() => handleNativePrint(viewMember)} disabled={isPrinting === viewMember.id || statusOf(viewMember) === "VACANT"} title={statusOf(viewMember) === "VACANT" ? "A vacant slot has no operator to print." : undefined} className="font-bold bg-blue-600 hover:bg-blue-700 text-white">
                                     {isPrinting === viewMember.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Printer className="mr-2 h-4 w-4" />}
                                     Print MTOP
                                 </Button>
@@ -631,84 +623,6 @@ export default function InactiveLines() {
                 </DialogContent>
             </Dialog>
 
-            {/* DELETED RECORDS (TRASH BIN) — recover accidental deletions.
-                The record banks live on /api/operators/deleted; the Admin
-                restores everything directly with a written reason, a Clerk
-                files one restore ticket that waits on the Admin page. */}
-            <div className="bg-card shadow-sm border border-border/60 rounded-2xl overflow-hidden">
-                <div className="flex flex-wrap items-center gap-2 p-4 border-b border-border/60 bg-muted/10">
-                    <ArchiveX className="h-5 w-5 text-muted-foreground shrink-0" />
-                    <h2 className="text-base font-black text-foreground">Deleted records</h2>
-                    <Badge variant="outline" className="font-bold">{deletedRecords.length} recoverable</Badge>
-                    <div className="ml-auto flex items-center gap-2">
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={handleRequestRestoreAll}
-                            disabled={filingRestore || deletedLoading || deletedRecords.length === 0}
-                            className="h-9 px-3 font-bold text-blue-600 border-border/60 shadow-sm"
-                            data-tip={isAdmin
-                                ? "Brings back every deleted record right away. You must type a reason that goes into the audit log."
-                                : "Sends the Admin a request to bring back every deleted record. Nothing happens until it is approved."}
-                        >
-                            {filingRestore ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Undo2 className="mr-1 h-4 w-4" />}
-                            {isAdmin ? "Restore all…" : "File restore request"}
-                        </Button>
-                        <Button variant="outline" size="sm" onClick={toggleDeleted} className="h-9 px-3 font-bold border-border/60 shrink-0">
-                            {deletedOpen ? "Hide" : "Show"}
-                            {deletedOpen ? <ChevronUp className="ml-1 h-4 w-4" /> : <ChevronDown className="ml-1 h-4 w-4" />}
-                        </Button>
-                    </div>
-                </div>
-                {deletedOpen && (
-                    deletedLoading ? (
-                        <div className="flex items-center justify-center py-10 text-muted-foreground font-medium">
-                            <Loader2 className="h-5 w-5 mr-2 animate-spin" /> Loading deleted records…
-                        </div>
-                    ) : deletedRecords.length === 0 ? (
-                        <div className="flex flex-col items-center justify-center py-10 text-muted-foreground">
-                            <CheckCircle2 className="h-8 w-8 mb-2 text-emerald-500 opacity-60" />
-                            <span className="font-medium">Nothing is in the trash bin. Deleted operators will appear here.</span>
-                        </div>
-                    ) : (
-                        <div className="overflow-x-auto">
-                            <Table>
-                                <TableHeader className="bg-muted/20 border-b border-border/60">
-                                    <TableRow className="hover:bg-transparent">
-                                        <TableHead className="font-bold text-muted-foreground w-[160px] pl-6 h-12">SBN No.</TableHead>
-                                        <TableHead className="font-bold text-muted-foreground">Operator Name</TableHead>
-                                        <TableHead className="font-bold text-muted-foreground">TODA Line</TableHead>
-                                        <TableHead className="text-center font-bold text-muted-foreground w-[140px]">Actions</TableHead>
-                                    </TableRow>
-                                </TableHeader>
-                                <TableBody>
-                                    {deletedRecords.map((record) => (
-                                        <TableRow key={record.id} className="hover:bg-muted/30 transition-colors">
-                                            <TableCell className="font-mono font-bold pl-6 text-[13px]">{record.sbn_no}</TableCell>
-                                            <TableCell className="font-bold">{record.operator_name || "VACANT SLOT"}</TableCell>
-                                            <TableCell><Badge variant="secondary" className="font-bold">{record.route}</Badge></TableCell>
-                                            <TableCell className="text-center">
-                                                <Button
-                                                    variant="outline"
-                                                    size="sm"
-                                                    onClick={() => handleRestoreOne(record)}
-                                                    disabled={restoringId === record.id}
-                                                    className="h-8 px-3 font-bold text-blue-600 border-border/60"
-                                                    data-tip="Puts this operator record back on its TODA page immediately."
-                                                >
-                                                    {restoringId === record.id ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Undo2 className="mr-1 h-4 w-4" />}
-                                                    Restore
-                                                </Button>
-                                            </TableCell>
-                                        </TableRow>
-                                    ))}
-                                </TableBody>
-                            </Table>
-                        </div>
-                    )
-                )}
-            </div>
-
             <div className="bg-card shadow-sm border border-border/60 rounded-2xl overflow-hidden">
                 {renderPagination('top')}
                 <div className="overflow-x-auto min-h-[400px]">
@@ -745,7 +659,7 @@ export default function InactiveLines() {
                                     <TableCell colSpan={6} className="h-64 text-center text-muted-foreground font-medium">
                                         <div className="flex flex-col items-center justify-center">
                                             <AlertTriangle className="h-10 w-10 mb-3 opacity-20" />
-                                            No inactive operators found in the archive.
+                                            No inactive operators match these filters. Clear the search or choose All Inactive.
                                         </div>
                                     </TableCell>
                                 </TableRow>
@@ -756,12 +670,20 @@ export default function InactiveLines() {
                                         <TableCell className="font-bold">{record.operator_name || "VACANT SLOT"}</TableCell>
                                         <TableCell><Badge variant="secondary" className="font-bold">{record.route}</Badge></TableCell>
                                         <TableCell className="text-sm font-bold text-muted-foreground">
-                                            {formatSafeDate(record.issue_date)}
+                                            {statusOf(record) === "VACANT"
+                                                ? <span className="italic font-medium">Vacant slot</span>
+                                                : formatSafeDate(record.issue_date)}
                                         </TableCell>
                                         <TableCell>
-                                            <Badge variant="outline" className="bg-red-500/10 text-red-700 border-red-500/20 dark:text-red-400 font-bold shadow-sm">
-                                                Revoked
-                                            </Badge>
+                                            {statusOf(record) === "VACANT" ? (
+                                                <Badge variant="outline" className="bg-blue-500/10 text-blue-700 border-blue-500/20 dark:text-blue-400 font-bold shadow-sm">
+                                                    Vacant
+                                                </Badge>
+                                            ) : (
+                                                <Badge variant="outline" className="bg-red-500/10 text-red-700 border-red-500/20 dark:text-red-400 font-bold shadow-sm">
+                                                    Revoked
+                                                </Badge>
+                                            )}
                                         </TableCell>
                                         <TableCell className="text-center">
                                             <div className="flex items-center justify-center gap-1">
@@ -780,7 +702,7 @@ export default function InactiveLines() {
             </div>
 
             {/* CUSTOM TOAST CONTAINER */}
-            <div className="fixed bottom-6 right-6 z-[9999] flex flex-col gap-2 pointer-events-none">
+            <div className="fixed bottom-24 right-6 z-[9999] flex flex-col gap-2 pointer-events-none">
                 {toasts.map(toast => (
                     <div key={toast.id} className={`pointer-events-auto flex items-center gap-2 px-4 py-3 rounded-lg shadow-lg border text-sm font-bold animate-in slide-in-from-right-8 fade-in duration-300 ${toast.type === 'success' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-red-50 text-red-800 border-red-200'}`}>
                         {toast.type === 'success' ? <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0" /> : <XCircle className="h-5 w-5 text-red-500 shrink-0" />}
