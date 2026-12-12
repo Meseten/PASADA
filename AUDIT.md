@@ -44,6 +44,26 @@ Verified: `tsc --noEmit` 0, eslint 0, vitest 53/53,
 chromium, the security harness 52/52, and live browser checks at 1280px in
 light and dark mode plus the Admin Console panel.
 
+### 0.2 Inactive header and table pass (December 12, 2026)
+
+Office feedback asked for the Inactive page to look like a TODA line page.
+
+| Change | Detail |
+|---|---|
+| Header is a 2x2 block | Sort and TODA Route on the top row, Status and Export Excel on the bottom row. Equal columns, right edge straight, starting at 1280 px. Below that the block moves under the title. |
+| Search moved into the list card | The search box left the header and now sits in the Inactive List card header, the same place a TODA page keeps it. It still narrows the list and the export. |
+| Table fits the smallest window | The table became `table-fixed` with widths for narrow windows and wider values from 1280 px. All six columns fit at 1024x640, so the table no longer scrolls sideways. Measured table width equals the card width at 1024, 1100, 1280 and 1920 px. |
+| Long names shorten, not push | The operator name column takes the spare width and truncates with "...". The full name shows on hover and in the view dialog. At 1920 px the full name shows. |
+| Vacant date matches the row | The view dialog now shows "Vacant slot" in the Last Renewal Date line for a vacant slot, the same words as the table cell. |
+| Export tooltip stays in frame | The Export bubble opens below and aligns to its right edge, so it cannot poke past the window. |
+
+Verified on December 12, 2026: `tsc --noEmit` 0, `eslint src` 0, vitest 5/5
+on the Inactive tests, `npm run build` 0, and screenshots at 1024, 1100, 1280,
+1280 tall, 1920 and in dark mode plus the view dialog. The table was measured
+at each width: 718/718, 794/794, 974/974 and 1614/1614 px table against card.
+The chromium gate could not run on this host because the office app holds
+port 43888. The full suite was not re-run for this pass.
+
 The GitHub Actions run of December 11, 2026 failed one backend test, not this
 page: `test_change_motor_auto_date_off_keeps_date` compared the app's Philippine
 Time date against the runner's UTC clock. The test now uses `get_pht_now()`, the
@@ -105,7 +125,7 @@ Third review, driven by office feedback on the previous build. Every fix was ver
 | The Check for Updates button made no promise about what it does and does not do; the office reasonably assumed it downloads. | The button tooltip now states it only asks the releases page whether a newer version exists and downloads nothing; the schedule dropdown's description says the same ("Checking never downloads anything"); the found badge reads "New version found" instead of "ready". |
 | The Connections tab showed a count of connected computers but not which ones. | `/system/network` (already authenticated) supplies the peer IP list; the tab lists each connected computer's IP under the count, with an explanation of why addresses and not names: PASADA never collects names or machine details over the network, a peer is trusted by its cluster secret alone. |
 | The Operator List card on the records page had lost its tooltip entirely after the sidebar tooltip cleanup. | Restored as a short centered bubble on the card title, clear of every window edge (verified by geometry: bubble right edge 541px in a 1440px window). |
-| Activity History toolbar controls did not match the Inactive page's (Export button width, search box width). | Export button is `px-6` (158px wide) on both pages, search box `md:w-72` (288px) on both, filters and search all 44px tall on both. Verified by measuring the live DOM on both pages at 1440px. (The Inactive header changed on December 11, 2026: three dropdowns on top, Export and Search below. See section 0.1.) |
+| Activity History toolbar controls did not match the Inactive page's (Export button width, search box width). | Export button is `px-6` (158px wide) on both pages, search box `md:w-72` (288px) on both, filters and search all 44px tall on both. Verified by measuring the live DOM on both pages at 1440px. (The Inactive header changed twice: three dropdowns with Export and Search below on December 11, then a 2x2 block with the search in the list card on December 12. See sections 0.1 and 0.2.) |
 | Route Info inputs (dashboard) showed empty boxes with "e.g. 5000" / "e.g. 5.5" placeholders even when the database already had values, inviting the office to re-enter or lose track of what was saved. | New authenticated `GET /route_data/{route_name}` returns the saved population and road length (or explicit `exists: false` when never set, so the ML engine's internal 5000 / 5.0 defaults are never dressed up as office-entered data). The inputs prefill from it on route change and re-sync after a save, and a roundtrip test covers save-then-read (test suite now 47). |
 | README described the update flow only in the security bullet and the Connections tab in one sentence. | New "Keeping PASADA up to date" section (check vs install, all three install options, schedule, signature verification) and an expanded Connections section (what is shown, why addresses and not names). |
 
@@ -136,7 +156,7 @@ Fifth review from office feedback on the previous build, verified live on the sc
 | Finding | Fix |
 |---------|-----|
 | Dropdown text was unreadable: the closed select is styled with theme tokens, but the OPEN list is drawn by the browser with its own defaults, which came out white-on-white in dark mode (and washed out on some Windows builds in light mode). | Global fix in `globals.css`: option colors are pinned to the popover tokens (`background-color: var(--popover); color: var(--popover-foreground)`) so they flip with the theme, and `color-scheme: light` / `dark` is declared per theme so every native part (option list, scrollbar, date picker) follows. Verified live in dark mode: options render light text on a dark list, readable; light mode renders dark text on white. |
-| The Activity History top controls were crooked and not the same size as the Inactive page's: the logs page staggered its controls across two rows with fixed-width (`w-48`) dropdowns while Inactive lays everything out in one natural row. | The logs toolbar was rebuilt as a single `flex-wrap` row copied from the Inactive page: route filter, action filter, Export Excel, and search box in one line, all `h-11`, same borders and shadows, wrapping naturally on narrow windows. Verified by DOM measurement: both pages had identical control heights (44px) and a one-row layout at the time. (The Inactive header moved to two rows on December 11, 2026; the Activity History toolbar is unchanged. See section 0.1.) |
+| The Activity History top controls were crooked and not the same size as the Inactive page's: the logs page staggered its controls across two rows with fixed-width (`w-48`) dropdowns while Inactive lays everything out in one natural row. | The logs toolbar was rebuilt as a single `flex-wrap` row copied from the Inactive page: route filter, action filter, Export Excel, and search box in one line, all `h-11`, same borders and shadows, wrapping naturally on narrow windows. Verified by DOM measurement: both pages had identical control heights (44px) and a one-row layout at the time. (The Inactive header moved to two rows on December 11, 2026 and to a 2x2 block on December 12, 2026; the Activity History toolbar is unchanged. See sections 0.1 and 0.2.) |
 | Some tooltips were still out of frame: the Inactive page's row action button sits at the table's right edge, so its centered bubble poked past the window (the records page's row actions had already been switched to right-aligned bubbles, the Inactive one was missed). | The Inactive view button's bubble is now right-aligned like the records page's. Live poke-scan after the fix: dashboard 13/0, logs 3/0, records 208/0, search 2/0, inactive 53/0 bad bubbles. The Inactive page was rebuilt on December 11, 2026 and now carries one toolbar bubble (Export) plus one per row (View), which is 51 bubbles at 50 rows per page. That figure is counted from the controls, not from a fresh poke-scan. |
 | The network broadcast name was described as a computer name with a hostname fallback; the user wanted the signed-in USER's account name instead. | The frontend now announces the signed-in account's name automatically right after login (and on account switch, cleared on logout); the Settings field label now reads "Name other computers see (follows the signed-in account)"; the pre-login fallback is the neutral string "PASADA", never the PC hostname (new test `test_computer_name_never_defaults_to_hostname`; suite now 49). The set-name endpoint remains authenticated. |
 

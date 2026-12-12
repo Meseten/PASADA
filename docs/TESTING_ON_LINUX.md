@@ -245,6 +245,17 @@ address-bar round trip after a reload, the `/` search shortcut, and Export
 Excel switching itself off when the search matches no row. Both flows passed
 on December 11, 2026 in the full chromium run, together with the other 13.
 
+The harness binds the real API on `127.0.0.1:43888` and serves `out/` on
+`127.0.0.1:3000`. Close the installed PASADA app before a run. If the app is
+open, the port is taken and the flows talk to the office backend instead of the
+scratch one.
+
+A build can point the frontend at another local port for a manual check:
+`NEXT_PUBLIC_PASADA_API_URL=http://127.0.0.1:43889 npm run build`. Only a
+loopback `http` address is accepted. Any other value falls back to
+`127.0.0.1:43888`, so a stale setting cannot ship a broken address. The E2E
+harness still uses 43888.
+
 ```bash
 cd pasada/frontend
 npx playwright test --project=chromium   # 15 tests: 4 packaged smoke + 5 core flows + 4 window + 2 Inactive

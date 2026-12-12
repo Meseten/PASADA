@@ -17,7 +17,8 @@ def log_conversion_error(msg):
         log_path = os.path.join(BASE_DIR, "PASADA_CRASH_LOG.txt")
         with open(log_path, "a", encoding="utf-8") as f:
             f.write(f"[{datetime.now()}] DOC_GEN ERROR: {msg}\n")
-    except:
+    except Exception:
+        # Logging must never raise into the caller.
         pass
 
 def get_resource_path(relative_path):
@@ -174,7 +175,7 @@ def generate_certificate(data: dict, settings: dict, template_path: str = "templ
                     word.Quit()
                 try:
                     pythoncom.CoUninitialize()
-                except:
+                except Exception:
                     pass
 
         subprocess.run(
@@ -303,7 +304,7 @@ def generate_toda_summary(summary: dict, settings: dict, template_path: str = "d
                     word.Quit()
                 try:
                     pythoncom.CoUninitialize()
-                except:
+                except Exception:
                     pass
 
         subprocess.run(

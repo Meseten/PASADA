@@ -206,7 +206,7 @@ SQLAlchemy `declarative_base` import to clear the warning.
 The old Playwright setup pointed at `npm run dev` in chromium — a *webapp*, not
 the desktop app. That is gone. The new harness (`frontend/e2e/support/servers.ts`)
 boots the **real desktop stack**: the FastAPI backend on `127.0.0.1:43888` (the
-frontend's hardcoded `API_URL`) with a real SQLite DB on an **isolated
+frontend's `API_URL`, default `127.0.0.1:43888`) with a real SQLite DB on an **isolated
 `PASADA_DATA_DIR`** (never the office data), and serves the **production static
 export** (`out/`) — the exact bytes the Tauri webview loads — on `localhost:3000`
 (a CORS-allowed origin). Run: `npm run build && npx playwright test --project=chromium`.

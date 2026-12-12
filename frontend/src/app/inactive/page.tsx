@@ -421,47 +421,48 @@ export default function InactiveLines() {
     return (
         <div className="p-6 md:p-8 animate-in fade-in duration-500 min-h-screen bg-muted/5">
             
-            {/* HEADER WITH CONTROLS */}
-            <div className="flex flex-col 2xl:flex-row 2xl:items-start justify-between gap-6 mb-8" data-tour="tour-inactive">
-                <div className="flex items-center gap-3 min-w-0">
-                    <ArchiveX className="w-8 h-8 text-red-600 shrink-0" />
-                    <div className="min-w-0">
-                        <h1 className="text-3xl font-black tracking-tight break-words">Inactive Operators</h1>
-                        <p className="text-muted-foreground mt-1 font-medium">Operators not renewed for 2 or more years, plus vacant slots.</p>
+            {/* PAGE HEADER: same shape as a TODA line page (see
+                TodaClient). Title and subtitle hug the left edge, the
+                filters and actions sit at the right, and the header becomes
+                one row at xl (1280px), the width of the app window.
+                The TODA page's Refresh DB, Batch Print and Add Operator do
+                not apply to an archive. */}
+            <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-6 mb-6" data-tour="tour-inactive">
+                <div className="min-w-0 xl:shrink-0">
+                    <div className="flex items-center gap-3">
+                        <ArchiveX className="w-8 h-8 text-red-600 shrink-0" />
+                        <h1 className="text-3xl font-black tracking-tight break-words xl:whitespace-nowrap">Inactive Operators</h1>
                     </div>
+                    <p className="text-muted-foreground text-sm md:text-base font-bold mt-1 max-w-[24rem]">Operators not renewed for 2 or more years, plus vacant slots.</p>
                 </div>
-                
-                {/* Same controls as a TODA page, in two rows: the dropdowns
-                    on top (Sort / TODA Route / Status), then Export Excel and
-                    Search. The TODA page's Refresh DB, Batch Print and Add
-                    Operator do not apply to an archive. */}
-                <div className="flex flex-col gap-3 w-full 2xl:w-[46rem] min-w-0 md:ml-auto">
-                    <div className="flex flex-col sm:flex-row items-stretch gap-3 w-full">
-                    {/* SORT BY DROPDOWN */}
-                    <div className="flex flex-1 items-center gap-1.5 bg-background border border-border/60 rounded-lg px-3 h-11 shadow-sm min-w-0">
-                        <ArrowUpDown className="h-4 w-4 text-muted-foreground shrink-0" />
+
+                {/* 2x2 block: Sort and Route on the top row, Status and
+                    Export Excel on the bottom row. Two equal columns keep
+                    the right edge of the header straight. */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full xl:w-[34rem] xl:shrink-0">
+                    <div className="relative w-full">
+                        <ArrowUpDown className="absolute left-3 top-3.5 h-4 w-4 text-muted-foreground pointer-events-none" />
                         <select
                             value={sortBy}
                             onChange={(e) => setSortBy(e.target.value)}
-                            className="bg-transparent text-sm font-bold focus:outline-none cursor-pointer text-foreground w-full min-w-0"
+                            className="w-full appearance-none bg-[url('data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23888888%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpolyline%20points%3D%226%209%2012%2015%2018%209%22%3E%3C%2Fpolyline%3E%3C%2Fsvg%3E')] bg-no-repeat bg-[right_1rem_center] bg-[length:16px_16px] bg-background text-foreground pl-8 pr-8 h-11 rounded-lg border border-border/60 text-[13px] font-bold shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
                         >
-                            <option value="ROUTE_ASC">Sort: TODA Route (A Z)</option>
-                            <option value="YEAR_NEWEST">Sort: Renewal Year (Newest)</option>
-                            <option value="YEAR_OLDEST">Sort: Renewal Year (Oldest)</option>
-                            <option value="SBN_ASC">Sort: SBN Number</option>
-                            <option value="NAME_ASC">Sort: Operator Name (A Z)</option>
+                            <option value="ROUTE_ASC">Sort: Route (A-Z)</option>
+                            <option value="YEAR_NEWEST">Sort: Newest First</option>
+                            <option value="YEAR_OLDEST">Sort: Oldest First</option>
+                            <option value="SBN_ASC">Sort: SBN</option>
+                            <option value="NAME_ASC">Sort: Name (A-Z)</option>
                         </select>
                     </div>
 
-                    {/* FILTER BY TODA ROUTE */}
-                    <div className="flex flex-1 items-center gap-1.5 bg-background border border-border/60 rounded-lg px-3 h-11 shadow-sm min-w-0">
-                        <Filter className="h-4 w-4 text-muted-foreground shrink-0" />
+                    <div className="relative w-full">
+                        <Filter className="absolute left-3 top-3.5 h-4 w-4 text-muted-foreground pointer-events-none" />
                         <select
                             value={routeFilter}
                             onChange={(e) => setRouteFilter(e.target.value)}
-                            className="bg-transparent text-sm font-bold focus:outline-none cursor-pointer text-foreground w-full min-w-0"
+                            className="w-full appearance-none bg-[url('data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23888888%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpolyline%20points%3D%226%209%2012%2015%2018%209%22%3E%3C%2Fpolyline%3E%3C%2Fsvg%3E')] bg-no-repeat bg-[right_1rem_center] bg-[length:16px_16px] bg-background text-foreground pl-8 pr-8 h-11 rounded-lg border border-border/60 text-[13px] font-bold shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
                         >
-                            <option value="ALL">All TODA Routes ({records.length})</option>
+                            <option value="ALL">All Routes ({records.length})</option>
                             {uniqueRoutes.map(r => (
                                 <option key={r} value={r}>{`${r} (${records.filter(x => x.route === r).length})`}</option>
                             ))}
@@ -470,36 +471,26 @@ export default function InactiveLines() {
 
                     {/* STATUS FILTER, same idea as a TODA page but limited to
                         the two statuses this archive can hold. */}
-                    <div className="flex flex-1 items-center gap-1.5 bg-background border border-border/60 rounded-lg px-3 h-11 shadow-sm min-w-0">
-                        <Tags className="h-4 w-4 text-muted-foreground shrink-0" />
+                    <div className="relative w-full">
+                        <Tags className="absolute left-3 top-3.5 h-4 w-4 text-muted-foreground pointer-events-none" />
                         <select
                             value={statusFilter}
                             onChange={(e) => setStatusFilter(e.target.value)}
-                            className="bg-transparent text-sm font-bold focus:outline-none cursor-pointer text-foreground w-full min-w-0"
+                            className="w-full appearance-none bg-[url('data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23888888%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpolyline%20points%3D%226%209%2012%2015%2018%209%22%3E%3C%2Fpolyline%3E%3C%2Fsvg%3E')] bg-no-repeat bg-[right_1rem_center] bg-[length:16px_16px] bg-background text-foreground pl-8 pr-8 h-11 rounded-lg border border-border/60 text-[13px] font-bold shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
                         >
                             <option value="ALL">{`All Inactive (${records.length})`}</option>
                             <option value="REVOKED">{`2+ Years Non-Renewal (${records.filter(x => statusOf(x) === "REVOKED").length})`}</option>
                             <option value="VACANT">{`Vacant Slots (${records.filter(x => statusOf(x) === "VACANT").length})`}</option>
                         </select>
                     </div>
-                    </div>
 
-                    <div className="flex flex-col sm:flex-row items-stretch gap-3 w-full">
-                    <Button variant="outline" onClick={handleExportInactive} disabled={isExporting || filteredRecords.length === 0} className="shadow-sm hover:shadow-md transition-all duration-300 h-11 rounded-lg font-bold border-border/60 bg-background text-emerald-600 w-full sm:w-auto shrink-0 px-6" data-tip="Downloads the inactive list as an Excel file. Only the records matching the route, status and search above are included. (Alt+E)">
+                    {/* Export Excel fills the bottom right cell. The search
+                        box lives in the list header below. */}
+                    <div className="w-full">
+                    <Button variant="outline" onClick={handleExportInactive} disabled={isExporting || filteredRecords.length === 0} className="shadow-sm hover:shadow-md transition-all duration-300 h-11 w-full rounded-lg font-bold border-border/60 bg-background text-emerald-600 px-4" data-tip-below data-tip-align-right data-tip="Downloads the inactive list as an Excel file. Only the records matching the route, status and search below are included. (Alt+E)">
                         {isExporting ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : exportSuccess ? <CheckCircle2 className="mr-2 h-5 w-5 text-emerald-500" /> : <Download className="mr-2 h-5 w-5" />}
                         Export Excel
                     </Button>
-
-                    <div className="relative group flex-1 min-w-0">
-                        <Input
-                            ref={searchInputRef}
-                            type="search"
-                            placeholder="Search Operator, SBN..."
-                            value={search}
-                            onChange={(e) => setSearch(e.target.value)}
-                            className="h-11 bg-card border-border/50 focus:bg-background rounded-lg shadow-sm font-medium w-full"
-                        />
-                    </div>
                     </div>
                 </div>
             </div>
@@ -557,7 +548,8 @@ export default function InactiveLines() {
                             </div>
 
                             <div className="flex justify-between items-center px-4 py-3 bg-muted/30 border border-border rounded-xl text-xs font-bold text-muted-foreground">
-                                <span>Last Renewal Date: <span className="text-foreground">{formatSafeDate(viewMember.issue_date)}</span></span>
+                                {/* A vacant slot shows the same words as the table row. */}
+                                <span>Last Renewal Date: <span className="text-foreground">{statusOf(viewMember) === "VACANT" ? "Vacant slot" : formatSafeDate(viewMember.issue_date)}</span></span>
                                 <Badge variant="outline" className={viewMember && statusOf(viewMember) === "VACANT" ? "text-blue-600 border-blue-300 bg-blue-50 font-bold" : "text-red-600 border-red-300 bg-red-50 font-bold"}>
                                     {viewMember && statusOf(viewMember) === "VACANT" ? "Vacant Slot" : "2+ Years Non-Renewal"}
                                 </Badge>
@@ -624,17 +616,45 @@ export default function InactiveLines() {
             </Dialog>
 
             <div className="bg-card shadow-sm border border-border/60 rounded-2xl overflow-hidden">
+                {/* Table header, same shape as the TODA line page: a list
+                    title, the live total, and the search box on the right. */}
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 px-6 py-5 bg-muted/10 border-b border-border/50">
+                    <div>
+                        <h2 className="text-xl font-bold flex items-center gap-2">
+                            <ArchiveX className="h-5 w-5 text-red-600" /> Inactive List
+                        </h2>
+                        <p className="text-sm text-muted-foreground font-medium mt-1">Total of {filteredRecords.length} inactive records found.</p>
+                    </div>
+                    <div className="relative w-full md:w-[24rem]">
+                        <Input
+                            ref={searchInputRef}
+                            type="search"
+                            placeholder="Search Operator, SBN..."
+                            value={search}
+                            onChange={(e) => setSearch(e.target.value)}
+                            className="h-10 bg-muted/40 border-border/50 focus:bg-background rounded-lg shadow-sm font-medium"
+                        />
+                    </div>
+                </div>
                 {renderPagination('top')}
                 <div className="overflow-x-auto min-h-[400px]">
-                    <Table>
+                    {/* table-fixed lets the name column take the spare width and
+                        shorten it with "..." instead of forcing the table wider
+                        than the window. Widths below are the narrow-window set;
+                        the xl values apply at 1280 px and wider. */}
+                    <Table className="table-fixed min-w-0">
                         <TableHeader className="bg-muted/20 border-b border-border/60">
+                            {/* Column widths are fixed only from xl (1280 px).
+                                Below that the columns take their content width,
+                                so the table fits the 1024 px minimum window
+                                instead of scrolling sideways. */}
                             <TableRow className="hover:bg-transparent">
-                                <TableHead className="font-bold text-muted-foreground w-[160px] pl-6 h-12">SBN No.</TableHead>
+                                <TableHead className="font-bold text-muted-foreground w-[160px] xl:w-[150px] pl-6 h-12">SBN No.</TableHead>
                                 <TableHead className="font-bold text-muted-foreground">Operator Name</TableHead>
-                                <TableHead className="font-bold text-muted-foreground">TODA Line</TableHead>
-                                <TableHead className="font-bold text-muted-foreground">Last Renewal Date</TableHead>
-                                <TableHead className="font-bold text-muted-foreground">Status</TableHead>
-                                <TableHead className="text-center font-bold text-muted-foreground w-[160px]">Actions</TableHead>
+                                <TableHead className="font-bold text-muted-foreground w-[104px] xl:w-[120px]">TODA Line</TableHead>
+                                <TableHead className="font-bold text-muted-foreground w-[120px] xl:w-[150px] whitespace-normal xl:whitespace-nowrap leading-tight">Last Renewal Date</TableHead>
+                                <TableHead className="font-bold text-muted-foreground w-[88px] xl:w-[110px]">Status</TableHead>
+                                <TableHead className="text-center font-bold text-muted-foreground w-[64px] xl:w-[100px]">Actions</TableHead>
                             </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -666,10 +686,17 @@ export default function InactiveLines() {
                             ) : (
                                 paginatedRecords.map((record) => (
                                     <TableRow key={record.id} className="hover:bg-muted/30 transition-colors bg-red-50/20 dark:bg-red-950/10">
-                                        <TableCell className="font-mono font-bold pl-6 text-[13px]">{record.sbn_no}</TableCell>
-                                        <TableCell className="font-bold">{record.operator_name || "VACANT SLOT"}</TableCell>
-                                        <TableCell><Badge variant="secondary" className="font-bold">{record.route}</Badge></TableCell>
-                                        <TableCell className="text-sm font-bold text-muted-foreground">
+                                        <TableCell className="font-mono font-bold pl-6 text-[13px] whitespace-nowrap truncate">{record.sbn_no}</TableCell>
+                                        <TableCell className="font-bold">
+                                            {/* Long names shorten with "..." so the Actions column
+                                                stays on screen at 1280 px. The full name is in the
+                                                hover title and in the view dialog. */}
+                                            <span className="block truncate" title={record.operator_name || "VACANT SLOT"}>
+                                                {record.operator_name || "VACANT SLOT"}
+                                            </span>
+                                        </TableCell>
+                                        <TableCell className="whitespace-nowrap"><Badge variant="secondary" className="font-bold">{record.route}</Badge></TableCell>
+                                        <TableCell className="text-sm font-bold text-muted-foreground whitespace-nowrap">
                                             {statusOf(record) === "VACANT"
                                                 ? <span className="italic font-medium">Vacant slot</span>
                                                 : formatSafeDate(record.issue_date)}
@@ -685,7 +712,7 @@ export default function InactiveLines() {
                                                 </Badge>
                                             )}
                                         </TableCell>
-                                        <TableCell className="text-center">
+                                        <TableCell className="text-center pr-4">
                                             <div className="flex items-center justify-center gap-1">
                                                 <Button variant="outline" size="icon" className="h-8 w-8 bg-background/50 hover:bg-background hover:text-blue-600 transition-all hover:scale-105 border-border/60 shadow-sm" aria-label="View Certificate Preview" title="View Certificate Preview" data-tip-align-right data-tip="Opens this archived record's MTOP certificate preview. You can still print the certificate for a revoked operator from here." onClick={() => handleOpenView(record)}>
                                                     <Eye className="h-3.5 w-3.5 text-slate-700 dark:text-slate-200" />

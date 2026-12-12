@@ -1,6 +1,13 @@
 // 25010 Characteristic: Maintainability
-// DEFINITIVE FIX: Hardcoded to bypass any Next.js .env.local poisoning during SSG build.
-export const API_URL = "http://127.0.0.1:43888";
+// The address is written here on purpose. A stale .env.local used to poison the
+// static build, so the value must never come from an unchecked override.
+const DEFAULT_API_URL = "http://127.0.0.1:43888";
+// A build may still point the app at another port for testing. Only a local
+// http address is accepted, so a bad env value falls back instead of shipping.
+const LOOPBACK_HTTP = /^http:\/\/(127\.0\.0\.1|localhost):\d{1,5}$/;
+const ENV_API_URL = (process.env.NEXT_PUBLIC_PASADA_API_URL || "").trim();
+
+export const API_URL = LOOPBACK_HTTP.test(ENV_API_URL) ? ENV_API_URL : DEFAULT_API_URL;
 
 export const getToken = () => {
   if (typeof window !== "undefined") {

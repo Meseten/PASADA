@@ -89,8 +89,10 @@ SBN stands for **Sangguniang Bayan Number**: the franchise number the municipal 
 ## Inactive page guide
 
 - **Title and contents match**: the page holds operators not renewed for 2 or more years plus vacant slots.
+- **Header shape**: the three filters and Export Excel sit in a 2x2 block at the right. Sort and TODA Route are on the top row. Status and Export Excel are on the bottom row. The block moves under the title when the window is narrower than 1280 px.
 - **Three filters**: Sort, TODA Route, and Status (All Inactive, 2+ Years Non-Renewal, Vacant Slots). Each option shows its row count.
-- **Search** also matches make, motor number, and chassis number.
+- **Search** also matches make, motor number, and chassis number. It sits in the list card header and narrows the list and the export together.
+- **Table**: all six columns fit in the 1024 px minimum window, so the table never needs a sideways scroll. A long operator name shortens with "..." and shows in full on hover and in the view dialog.
 - **Export Excel** writes exactly the rows the three filters and the search show. It is disabled when nothing matches, and the success toast states the row count. The workbook carries an "INACTIVE ONLY" label so it is not mistaken for a full masterlist.
 - **Filters stay in the address bar**, so a refresh or a copied link keeps them. `/` focuses the search box and Alt+E exports.
 - **Deleted records are not here.** They wait in Admin Console > Administrative > Deleted records, where an Admin restores one record or all of them with a typed reason.

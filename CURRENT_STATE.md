@@ -23,6 +23,14 @@ values can be re-measured.
 - **Inactive page filters**: Sort, TODA Route, Status. Export Excel follows all
   three plus the search term. Status badges on a TODA page come from the
   server's `status` field, so the page and the export use one rule.
+- **Inactive page shape (December 12, 2026)**: the filters and Export sit in a
+  2x2 block at the right from 1280 px. Below that the block moves under the
+  title. The search box is in the list card header. The table is `table-fixed`
+  and fits all six columns at the 1024x640 minimum window, measured at 1024,
+  1100, 1280 and 1920 px.
+- **API address**: `frontend/src/lib/api.ts` defaults to
+  `http://127.0.0.1:43888`. A build may set `NEXT_PUBLIC_PASADA_API_URL` to
+  another loopback http address. Any other value falls back to the default.
 - **Desktop only**: the window minimum is 1024x640. There is no phone layout
   and no phone-width test.
 - **Backups and test evidence**: `AUDIT.md` (sections 0.1 and later),
