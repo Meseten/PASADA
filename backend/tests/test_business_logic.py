@@ -9,7 +9,7 @@ from datetime import datetime
 import pandas as pd
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from database import Base, FranchiseRecord
+from database import Base, FranchiseRecord, get_pht_now
 from main import parse_safe_date, compute_record_status
 from pydantic import BaseModel
 
@@ -32,17 +32,17 @@ def test_record_status_vacant():
     assert compute_record_status(MockRecord(operator_name="")) == "VACANT"
     
 def test_record_status_active():
-    current_year = datetime.now().year
+    current_year = get_pht_now().year
     rec = MockRecord(operator_name="Test", issue_date=datetime(current_year, 1, 1), is_active=True)
     assert compute_record_status(rec) == "ACTIVE"
     
 def test_record_status_flagged():
-    current_year = datetime.now().year
+    current_year = get_pht_now().year
     rec = MockRecord(operator_name="Test", issue_date=datetime(current_year - 1, 1, 1), is_active=True)
     assert compute_record_status(rec) == "FLAGGED"
 
 def test_record_status_revoked():
-    current_year = datetime.now().year
+    current_year = get_pht_now().year
     rec1 = MockRecord(operator_name="Test", issue_date=datetime(current_year - 2, 1, 1), is_active=True)
     assert compute_record_status(rec1) == "REVOKED"
     rec2 = MockRecord(operator_name="Test", issue_date=datetime(current_year, 1, 1), is_active=False)

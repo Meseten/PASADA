@@ -11,7 +11,7 @@ from sqlalchemy.orm import sessionmaker
 from passlib.context import CryptContext
 
 from main import app, get_db
-from database import Base, User, FranchiseRecord, AuditLog
+from database import Base, User, FranchiseRecord, AuditLog, get_pht_now
 
 TEST_DB_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "test_api.db"))
 SQLALCHEMY_DATABASE_URL = f"sqlite:///{TEST_DB_PATH}"
@@ -519,7 +519,10 @@ def test_real_change_motor_updates_date():
     returned_issue = edit_res.json()["issue_date"]
     assert returned_issue is not None
     # dapat today na yung date, hindi na yung 2025
-    assert returned_issue.startswith(str(datetime.now().year))
+    # The app stamps dates in Philippine time, so the test must use the same
+    # clock. datetime.now() is the runner's UTC clock, and it is still the
+    # previous day from 16:00 UTC onward.
+    assert returned_issue.startswith(str(get_pht_now().year))
     
     # may CHANGE_MOTOR na log entry na dapat
     logs_res = client.get(f"/logs/record/{target['id']}", headers=headers)
@@ -615,7 +618,7 @@ def test_genuine_sbn_edit_still_triggers_renewal():
 
     body = edit_res.json()
     assert body["issue_date"] is not None
-    assert body["issue_date"].startswith(str(datetime.now().year))
+    assert body["issue_date"].startswith(str(get_pht_now().year))
 
     logs_res = client.get(f"/logs/record/{body.get('id', target['id'])}", headers=headers)
     actions = [log["action"] for log in logs_res.json()]
@@ -693,7 +696,7 @@ def test_change_motor_auto_date_off_keeps_date():
         f"auto-date OFF must keep the old date, got {after_off['issue_date']}"
 
     # Same edit WITH auto-date ON: date becomes today.
-    today = datetime.now().strftime("%Y-%m-%d")
+    today = get_pht_now().strftime("%Y-%m-%d")
     payload_on = dict(base_payload, motor_no="NEW-AUTO-M3", chassis_no="NEW-AUTO-C3")
     put_on = client.put(
         f"/franchise/{record_id}?auto_change_motor_date=true",

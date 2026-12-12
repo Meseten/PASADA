@@ -10,7 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from passlib.context import CryptContext
 
 from main import app, get_db
-from database import Base, User, FranchiseRecord, AuditLog
+from database import Base, User, FranchiseRecord, AuditLog, get_pht_now
 
 TEST_DB_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "test_edit_undo.db"))
 engine = create_engine(f"sqlite:///{TEST_DB_PATH}", connect_args={"check_same_thread": False})
@@ -122,7 +122,7 @@ def test_renewal_edit_is_undoable_including_sbn_and_dates():
     db.close()
     # Record the original SBN year: a renewal must be able to undo back to it.
     original_sbn = row.sbn_no
-    current_year = datetime.now().year
+    current_year = get_pht_now().year
     edited_sbn = original_sbn.replace(str(current_year - 5), str(current_year)) \
         if str(current_year - 5) in original_sbn else f"BAT-102-{current_year}"
 

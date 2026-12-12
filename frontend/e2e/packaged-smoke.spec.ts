@@ -33,6 +33,10 @@ async function seedOffice(request: APIRequestContext): Promise<void> {
       password: ADMIN.pass, password_confirm: ADMIN.pass, role: "Clerk",
     },
   });
+  // 200 creates the office. 403 means another spec file already created it,
+  // because registration closes after the first account. Anything else is a
+  // real failure and must not be skipped.
+  expect([200, 403], `signup should create the office or report it closed (got ${signup.status()})`).toContain(signup.status());
 
   const login = await request.post(`${API}/token`, { data: { username: ADMIN.user, password: ADMIN.pass } });
   expect(login.ok(), "the seeded Admin should be able to log in").toBeTruthy();
@@ -46,7 +50,7 @@ async function seedOffice(request: APIRequestContext): Promise<void> {
 
   // Every spec file shares one data dir, and whichever file runs first owns
   // the signup. The operator is therefore seeded on every run, not only on
-  // the run that created the office; an existing row answers 400 or 409.
+  // the run that created the office; an existing SBN answers 400.
   const operator = await request.post(`${API}/api/operators`, {
     data: {
       operator_name: OPERATOR, route: ROUTE, address: "SMOKE TEST ROAD",
@@ -54,7 +58,7 @@ async function seedOffice(request: APIRequestContext): Promise<void> {
     },
     headers: auth,
   });
-  expect([200, 400, 409], `seeding the smoke operator should succeed or already exist (got ${operator.status()})`).toContain(operator.status());
+  expect([200, 400], `seeding the smoke operator should succeed or already exist (got ${operator.status()})`).toContain(operator.status());
 }
 
 async function loginViaUi(page: Page): Promise<void> {

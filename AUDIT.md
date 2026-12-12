@@ -10,9 +10,9 @@ is in `CURRENT_STATE.md`.
 
 | Item | Value |
 |---|---|
-| Application version | 0.82.18 |
+| Application version | 0.82.20 |
 | HTTP endpoints | 89 (41 GET, 35 POST, 10 PUT, 3 DELETE) |
-| Backend tests | 247 test functions (256 collected), in 24 files |
+| Backend tests | 248 test functions (257 collected), in 25 files |
 | Frontend tests | 53, in 12 files |
 | `main.py` | 5,860 lines |
 
@@ -43,6 +43,11 @@ Verified: `tsc --noEmit` 0, eslint 0, vitest 53/53,
 256 (the slower wall-clock limits the release job uses), Playwright 15/15 in
 chromium, the security harness 52/52, and live browser checks at 1280px in
 light and dark mode plus the Admin Console panel.
+
+The GitHub Actions run of December 11, 2026 failed one backend test, not this
+page: `test_change_motor_auto_date_off_keeps_date` compared the app's Philippine
+Time date against the runner's UTC clock. The test now uses `get_pht_now()`, the
+same clock the app uses. See `docs/TESTING_AUDIT.md` section 1C.
 
 ## 1. Fixed in this pass
 
@@ -163,7 +168,7 @@ Live verification of this pass: scratch stack on 43889 signed in as the test acc
 2. **Discovery signatures authenticate, but the broadcast stays readable:** an eavesdropper still sees *that* a PASADA cluster exists and which IP is talking (the IP is in the signed payload). Replayed broadcasts are refused (nonce cache), and they learn nothing they could use to join or pull: the HMAC key never leaves each machine. Encrypting discovery end-to-end would add a key-distribution step with no office benefit, so it is deliberately not done.
 3. **JWT secret in a file beside the app:** appropriate for a per-machine desktop install; rotation happens by deleting the file (a new one is generated). Not a server secret store, by design.
 4. **In-memory login lockout** resets on backend restart. Accepted for air-gapped simplicity; the audit trail still records attempts.
-5. **`settings/page.tsx` and `tauri.conf.json` version must be bumped in lockstep** (see RELEASE.md). The Settings card is the runtime reminder. (Snapshot note: the version at the time of this pass was `0.82.0`; the current source tree is `0.82.16`, recorded in section 15.)
+5. **`settings/page.tsx` and `tauri.conf.json` version must be bumped in lockstep** (see RELEASE.md). The Settings card is the runtime reminder. (Snapshot note: the version at the time of this pass was `0.82.0`; the current source tree is `0.82.20`.)
 ## 9. Delivery Gate (antislop) results
 
 All hard-gate items pass:
@@ -192,7 +197,7 @@ Liveliness: dials ENERGY 1 / RHYTHM 1 / MOTION 1 are deliberate for a government
 
 Review after the office connected real Windows and Linux machines and hit
 duplicated, reverted, and role-flipped data. Every fix below has a test named
-after it in the backend suite (205 tests passing at the end of that pass; 247 today). Here and
+after it in the backend suite (205 tests passing at the end of that pass; 248 today). Here and
 below, SBN means the Sangguniang Bayan Number, the franchise number the municipal
 council assigns to one tricycle slot.
 
@@ -348,7 +353,7 @@ The download happens while the app is still serving requests, so an office compu
 
 - Windows install, update replacement, Word PDF rendering, firewall prompts, and Authenticode signing cannot be run on this Linux machine. The Windows smoke step in `release.yml` is non-blocking until it is seen green on a Windows runner. The full acceptance script is `docs/WINDOWS_UAT.md`; it is prepared but not executed, so no Windows pass is claimed.
 - The API still binds `0.0.0.0` by default so LAN sync works. Middleware now answers only `/api/sync/pull` to a non-loopback caller; every other route, including auth, admin, diagnostics, downloads, and `/health`, is loopback-only. Sync pulls require the HMAC cluster signature and return an AES-256-GCM envelope bound to the request nonce. `PASADA_API_HOST=127.0.0.1` is the standalone override.
-- The version fix is uncommitted on `main`. A normal push will auto-release 0.82.17; a pushed `v0.82.16` tag releases this tree as 0.82.16 verbatim. Both were left for the owner to time.
+- The version files are committed at 0.82.20. A normal push to `main` releases 0.82.21.
 - The local AppImage is signed with a throwaway development key and has no published `.sig` or updater tarball. Office machines must receive a CI-built release.
 - The write-throughput budget misses on this loaded host. The product remains within the documented functional behaviour; the budget needs a quiet machine or a deliberate threshold review, not a skipped assertion.
 
@@ -375,7 +380,7 @@ A live penetration test ran against an isolated loopback instance, not the offic
 
 The final harness passes 52 of 52 checks. Every high finding in the table is fixed. No critical finding was confirmed. The project is not ISO/IEC 25010 certified and does not claim to be. `docs/CERTIFICATION_READINESS.md` lists the external evidence still required: Windows UAT, independent penetration testing, Authenticode signing, a customer-signed requirements baseline, and an accredited certification audit.
 
-The backend suite now contains 256 collected tests in 24 files. The December 11, 2026 run passed 256 of 256 with the slower wall-clock limits the release job uses (1000 ms write, 2000 ms stats). The local limits stay strict at 300 ms and 500 ms.
+The backend suite now contains 257 collected tests in 25 files. The December 12, 2026 run passed 257 of 257 with the slower wall-clock limits the release job uses (1000 ms write, 2000 ms stats). The local limits stay strict at 300 ms and 500 ms. The newest test, `test_crash_log.py`, pins the size cap on `PASADA_CRASH_LOG.txt`.
 
 Known limitation, not fixed by design: deleted records stay in the `franchise_records` table with `is_deleted` set, and no retention rule purges them. They are hidden from every list and export, but the table grows with every delete. A purge needs an office policy decision (how long a delete must stay recoverable), so it is left to that decision rather than guessed. The 404 on an export with no matching row is also deliberate: the Export button is disabled at zero rows, and the message names the filters to change. An empty workbook would look like a successful report of zero operators.
 

@@ -1,7 +1,7 @@
 # PASADA Certification Readiness
 
 **Date:** December 11, 2026
-**Version:** 0.82.18 working tree. Evidence quoted below was collected on the
+**Version:** 0.82.20 working tree. Evidence quoted below was collected on the
 0.82.16 tree on December 8, 2026, unless a row names a later date.
 **Status:** not certified. This document records what is ready for an audit and
 what still requires evidence from outside this Linux development machine.
@@ -23,8 +23,9 @@ happened. The repository contains an internal mapping, not a certificate.
 What can be said truthfully today:
 
 - The internal quality mapping is complete and current.
-- The Linux verification gate is green except for two load-sensitive timing
-  budgets.
+- The Linux verification gate is green on this machine. The GitHub Actions
+  run of December 11, 2026 failed one backend test on a clock mismatch, now
+  fixed; the next push re-runs the whole gate.
 - A local security penetration test passed all 50 checks after the findings
   were fixed.
 - The Windows acceptance script is prepared but has not been executed.
@@ -37,7 +38,7 @@ What can be said truthfully today:
 | Area | Evidence | Current state |
 | :--- | :--- | :--- |
 | Requirements and behavior | `AUDIT.md`, `CURRENT_STATE.md`, `docs/TESTING_AUDIT.md`, `docs/ISO25010_COMPLIANCE.md` | Available |
-| Functional tests | Backend pytest suite, 256 collected tests | 256 passed on December 11, 2026 with the release limits |
+| Functional tests | Backend pytest suite, 257 collected tests | 257 passed on December 12, 2026 with the release limits |
 | Frontend tests | Vitest, 53 tests in 12 files | 53 passed |
 | Browser flows | Playwright chromium, 15 tests | 15 passed on December 11, 2026 |
 | Security test | `docs/SECURITY_PENTEST.md`, `backend/tests/live_security_pentest.py` | 52 of 52 checks passed, including encrypted sync payload and loopback-only API |
@@ -46,7 +47,7 @@ What can be said truthfully today:
 | Migration | `backend/tests/test_migration.py` | Covered by the backend suite |
 | Packaging | Tauri release build and AppImage boot | Linux 0.82.18 AppImage built on December 11, 2026 after a sidecar rebuild (`sha256 f88b4993...`); embedded `pasada-backend` hash matches `frontend/src-tauri/backend/` (`fbb8e14c...`) and the booted app answered `/health` with `{"status":"online"}` |
 | Windows acceptance | `docs/WINDOWS_UAT.md` | Prepared, not executed |
-| Version control | Four version fields agree at 0.82.18 | Checked by `npm run check:versions` |
+| Version control | Four version fields agree at 0.82.20 | Checked by `npm run check:versions` |
 | Static analysis | ESLint and TypeScript | Exit 0 with no suppressions |
 
 The one backend timing failure is a real observation, not a hidden pass:

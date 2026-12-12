@@ -90,11 +90,11 @@ Every grade below is grounded in the codebase itself (code, tests, CI workflow) 
 | Metric | Value |
 | :--- | :--- |
 | Backend production code | 8,939 lines of Python across 8 modules (`main.py` 5,860; `sync_engine.py` 1,946; `doc_generator.py` 322; `ml_engine.py` 301; `database.py` 295; `backup_crypto.py` 77; `extractor.py` 74; `route_seed_data.py` 64) |
-| Backend test code | 24 test files, **247 test functions (256 collected)** across endpoints, sync security, business logic, backup, migration, pairing, performance, and the inactive export; the two timing budgets remain machine-speed limits |
+| Backend test code | 25 test files, **248 test functions (257 collected)** across endpoints, sync security, business logic, backup, migration, pairing, performance, and the inactive export; the two timing budgets remain machine-speed limits |
 | Frontend code | 12,750 lines of TypeScript/TSX (`find frontend/src -name '*.ts' -o -name '*.tsx' | xargs wc -l`); vitest **53/53** (incl. 3 pinning the Change-Motor auto-date toggle default OFF); `tsc --noEmit` clean; `next build` clean |
 | Rust shell | `cargo check` clean (11m 39s); Tauri v2 updater with minisign verification |
 | CI | `.github/workflows/release.yml`: every push to `main` bumps the patch version, then `verify` (lint, typecheck, vitest, build, pytest, Playwright, version guard), `prepare` (stamp all four version fields, tag), `release-windows` (signed MSI + NSIS), `release-linux` (signed AppImage + `.AppImage.tar.gz`), and `publish` (one `latest.json` requiring both platforms, then the GitHub Release) run on GitHub-hosted runners with Python 3.12, Node 22 and Rust stable |
-| Version lockstep | 0.82.16 identical in `tauri.conf.json`, `Cargo.toml`, `APP_VERSION` in `settings/page.tsx`, and `.github/version.txt` |
+| Version lockstep | 0.82.20 identical in `tauri.conf.json`, `Cargo.toml`, `APP_VERSION` in `settings/page.tsx`, and `.github/version.txt` |
 | Live data scale | 6,137 production records exercised through the real UI |
 | Audit history | 5 documented hardening/verification passes (`AUDIT.md`) with live re-verification each time |
 
@@ -253,12 +253,12 @@ These are recorded in `docs/THREAT_MODEL.md` with their failure modes. The earli
 | Metric | Value | Source |
 | :--- | :--- | :--- |
 | Test-to-code ratio (backend) | 6,914 test lines / 8,939 production lines ≈ 0.77 | `backend/` |
-| Test distribution | 24 backend files (247 test functions, 256 collected) + 12 frontend files (53 tests) | `backend/tests/`, `frontend/src/` |
+| Test distribution | 25 backend files (248 test functions, 257 collected) + 12 frontend files (53 tests) | `backend/tests/`, `frontend/src/` |
 | Coverage (statement, measured Sept 27 2026 via `pytest --cov`) | **50%** backend-wide; the security-critical modules lead: `test_sync_security.py` 100%, `database.py` 94%, endpoint tests 98%; the uncovered weight sits in Windows-only document/Excel generation (`doc_generator.py` 8%, `extractor.py` 12%) and the export/report endpoints of `main.py` (42%) | measured with `pytest tests/ --cov` |
 | Order independence | per-module DB fixtures installed in fixtures, not import time — suite passes in any order | `backend/tests/` |
 | Regression-pinning style | every client-reported defect became a named test (`test_suffix_drift_edit_is_not_renewal`, `test_computer_name_never_defaults_to_hostname`, …) | `test_api_endpoints.py`, `test_sync_security.py` |
 | CI build | reproducible Windows build on every push to `main`; 20 PyInstaller hidden imports pinned explicitly with rationale comment | `.github/workflows/release.yml` |
-| Version lockstep | 0.82.16 across 4 files, verified by `npm run check:versions` | `RELEASE.md` list |
+| Version lockstep | 0.82.20 across 4 files, verified by `npm run check:versions` | `RELEASE.md` list |
 | Modification track record | 5 audit passes landed security, updater, UX, naming, and dropdown changes with zero regressions | `AUDIT.md` sections 2–5 |
 | Analyzability | crash log (`PASADA_CRASH_LOG.txt`) + audit log + deliberate-decision comments (weekday KPI revert, CORS rationale, name-not-trust rule) | `backend/main.py` |
 
@@ -359,7 +359,7 @@ These are recorded in `docs/THREAT_MODEL.md` with their failure modes. The earli
 | Performance Efficiency | **10** | none | 6,137 records live + 50,000-record scale test green: cold 8-10s once, warm < 0.5s, thresholds pinned in CI |
 | Compatibility | **10** | none | signed cross-machine sync verified live; protocol-version gate + wire-format doc added; 20 sync/protocol refusal tests |
 | Interaction Capability | **10** | none | 208+ tooltips measured with zero pokes; 44px standard; toggle default test-pinned; screen-reader ritual documented for the office's quarterly run |
-| Reliability | **10** | none | 256 collected backend tests (the two timing budgets remain machine-speed limits) and 53/53 frontend tests on December 11, 2026; 15 chromium browser tests in 4 spec files, all passed on December 11, 2026; backup archives (plain and encrypted) proven restorable with 30-day retention; live fault injection stayed graceful; daily DB quick_check |
+| Reliability | **10** | none | 257 collected backend tests (the two timing budgets remain machine-speed limits), 257/257 passed on December 12, 2026; 53/53 frontend tests on December 11, 2026; 15 chromium browser tests in 4 spec files, all passed on December 11, 2026; backup archives (plain and encrypted) proven restorable with 30-day retention; live fault injection stayed graceful; daily DB quick_check |
 | Security | **10** | none | Encrypted sync payload, loopback-only API, HMAC + replay caches + persistent lockout, all live-verified; endpoint-compromise and discovery residuals recorded in `THREAT_MODEL.md` |
 | Maintainability | **10** | none | 7 clean modification passes; CI green per commit with fail-fast signing check; 50% coverage measured with the residual gap accounted for; export auth pinned; venv scrubbed from history |
 | Flexibility | **10** | none | zero-config install + CI-built artifacts; secret sharing manual **by design** with documented verified ritual and tested restore path |

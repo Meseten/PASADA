@@ -29,15 +29,22 @@ on:
 permissions:
   contents: write
 
+# One release at a time per ref. Two quick pushes used to read the same
+# version.txt, compute the same next patch, and one tag push then failed.
+# cancel-in-progress stays false so a running release is never cut in half.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   # GATE: nothing is built, signed or published until the same checks a
   # developer runs locally are green, and until the four version fields agree.
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -66,7 +73,7 @@ jobs:
         working-directory: frontend
         run: npm run build
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           cache: pip
@@ -95,8 +102,18 @@ jobs:
       - name: Office flows in Chromium
         working-directory: frontend
         run: |
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps chromium webkit
           npx playwright test --project=chromium
+
+      # The Linux AppImage renders the app in WebKitGTK, so this reports the
+      # truth about the engine the Linux office machines run. It does not gate
+      # the release yet: no run has been seen green, and the development host
+      # cannot even open a WebKit page (Playwright's fallback build is not
+      # supported on it). Remove continue-on-error after one green run.
+      - name: Office flows in WebKit (reports only)
+        continue-on-error: true
+        working-directory: frontend
+        run: npx playwright test --project=webkit
 
   # One place decides the version and stamps it, so the two platform builds
   # cannot disagree about what they are building.
@@ -106,7 +123,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -191,17 +208,17 @@ jobs:
     needs: prepare
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: v${{ needs.prepare.outputs.version }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -295,7 +312,7 @@ jobs:
           cp frontend/src-tauri/target/release/bundle/msi/*.msi.sig release-assets/ || true
           ls -la release-assets
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: assets-windows
           path: release-assets/*
@@ -305,17 +322,17 @@ jobs:
     needs: prepare
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: v${{ needs.prepare.outputs.version }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -412,7 +429,7 @@ jobs:
           cp frontend/src-tauri/target/release/bundle/appimage/*.AppImage.tar.gz.sig release-assets/
           ls -la release-assets
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: assets-linux
           path: release-assets/*
@@ -425,9 +442,9 @@ jobs:
     needs: [prepare, release-windows, release-linux]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: assets-*
           path: release-assets
@@ -444,7 +461,7 @@ jobs:
             --require windows-x86_64 --require linux-x86_64
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ needs.prepare.outputs.version }}
           name: PASADA v${{ needs.prepare.outputs.version }}

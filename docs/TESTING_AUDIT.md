@@ -4,7 +4,7 @@
 **Environment:** Linux development machine; backend Python 3.12 in `pasada/backend/venv`,
 frontend Node 22.23.4 with vitest 4.1.12; isolated `PASADA_DATA_DIR` under `/tmp` for
 every run, never the office database.
-**Version under test at the baseline:** 0.82.14. The current 0.82.18 re-run is in
+**Version under test at the baseline:** 0.82.14. The current 0.82.20 re-run is in
 section 1B; the December 7 re-run and the November tables below are kept as
 historical records.
 
@@ -16,7 +16,7 @@ the commands, timings, and counts below are from the runs of this date.
 
 ## 1B. December 11, 2026 re-run (current)
 
-Executed on the same Linux machine against the 0.82.18 working tree, with the
+Executed on the same Linux machine against the 0.82.20 working tree, with the
 suite's own isolated data folder (`tests/conftest.py` sets a temporary
 `PASADA_DATA_DIR` when none is given, so the office database is never touched).
 This is the run `README.md` and `CURRENT_STATE.md` quote.
@@ -40,6 +40,60 @@ Inactive flows. This run found two order bugs that the release job would have
 hit. The packaged-smoke spec skipped its operator when the Inactive spec had
 created the office first, and the Inactive `/` shortcut lost the focus race to
 the app-wide shortcut. Both are fixed, and the full suite passed after the fix.
+
+### 1C. The GitHub Actions failure of December 11, 2026
+
+The first push of this tree failed the release job. The `verify` job passed
+lint, typecheck, vitest, the production build and 255 backend tests, then
+failed one test:
+
+```
+tests/test_api_endpoints.py::test_change_motor_auto_date_off_keeps_date
+AssertionError: auto-date ON must set today, got 2026-12-12T00:48:04
+```
+
+The app stamps dates in Philippine time. The test compared against
+`datetime.now()`, which is the runner's UTC clock, so from 16:00 UTC onward the
+two clocks are on different days. The test was wrong, not the app. It now uses
+`get_pht_now()` from `database.py`, the same clock the app uses. Three other
+tests with the same assumption about the year were changed the same way:
+the two year checks in `test_api_endpoints.py`, the three status checks in
+`test_business_logic.py`, and the renewal year in `test_edit_undo.py`.
+The browser job never ran in that push, so the two order fixes are proven on
+this machine and still need one green CI run.
+
+### 1D. Release-gate hardening, December 12, 2026
+
+These changes close the gaps found in a second review. Each one is small and
+testable on this machine.
+
+| Change | Why | Where |
+|---|---|---|
+| One release at a time per ref | Two quick pushes read the same version and computed the same next patch, so one tag push failed | `release.yml`, `concurrency` |
+| Actions moved to their current major versions | The runner warned on every run that Node 20 actions are forced onto Node 24 | `release.yml` |
+| WebKit flows run, report only | The Linux AppImage renders in WebKitGTK, and the gate only tested Chromium. The step reports the result and cannot block a release until it is seen green | `release.yml`, `npx playwright test --project=webkit` |
+| Crash log capped at 2 MiB with one older file | An install appends a boot line on every launch, so the file grew for years with no limit | `backend/main.py`, `force_log` |
+| New test for the cap | Pins the rollover so a later edit cannot remove it silently | `backend/tests/test_crash_log.py` |
+| Sync-failure test reads its own baseline | A background pull loop from an earlier test file could add one extra miss for the same peer. The miss step is still checked, and the reset is still checked exactly | `tests/test_sync_failure_paths.py` |
+
+A dependency audit on the same day reported no vulnerability:
+`npm audit --omit=dev` found 0 vulnerabilities.
+
+What was run on December 12, 2026 after these changes:
+
+| Command | Result |
+|---|---|
+| `venv/bin/python -m pytest -q` (release limits) | **257 passed** of 257, 5 warnings, 478 s, exit 0 |
+| `venv/bin/python -m pytest -q tests/test_crash_log.py` | 1 passed |
+| `venv/bin/python -m pytest -q tests/test_sync_failure_paths.py` | 5 passed |
+| `npx playwright test --project=chromium e2e/inactive.spec.ts e2e/packaged-smoke.spec.ts` | 6 passed, 1.4 min |
+| `npm audit --omit=dev` | 0 vulnerabilities |
+| `python3 -c "yaml.safe_load(...)"` on `release.yml` | parses, 5 jobs |
+| `npx playwright test --project=webkit` | could not run here: the fallback WebKit build cannot open a page on this Ubuntu release |
+
+The WebKit run could not be executed on this machine. Playwright downloads a
+fallback WebKit build for this Ubuntu release and it cannot open a page. That
+is why the CI step reports only. Check its result in the next run.
 
 ---
 
@@ -121,9 +175,9 @@ clicks when it appeared late. Both are test-harness corrections, not product cha
 
 ---
 
-## 2. Backend inventory (December 11, 2026: 256 collected tests in 24 files)
+## 2. Backend inventory (December 12, 2026: 257 collected tests in 25 files)
 
-The current tree has 24 files and 247 test functions (256 collected). The new
+The current tree has 25 files and 248 test functions (257 collected). The new
 file is `test_inactive_export.py` (6 tests); the December 11 re-run in section 1B
 is the last full-suite result. The table
 below still names the files that existed at the November baseline.

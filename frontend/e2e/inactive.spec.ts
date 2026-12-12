@@ -25,14 +25,14 @@ async function ensureOffice(request: APIRequestContext) {
       password: ADMIN.pass, password_confirm: ADMIN.pass, role: 'Clerk',
     },
   });
+  // 403 is the normal answer once another spec file has created the office.
+  expect([200, 403], `signup should create the office or report it closed (got ${signup.status()})`).toContain(signup.status());
   if (signup.ok()) {
     const token = await loginViaApi(request);
     await request.post(`${API}/admin/bootstrap`, {
       data: { password: ADMIN.pass },
       headers: { Authorization: `Bearer ${token}` },
     });
-  } else {
-    expect([400, 403], `signup should either work or report that accounts exist (got ${signup.status()})`).toContain(signup.status());
   }
 }
 

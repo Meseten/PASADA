@@ -89,9 +89,15 @@ except Exception:
     PROC_T0 = BOOT_T0
 
 crash_log_path = os.path.join(BASE_DIR, "PASADA_CRASH_LOG.txt")
+# An office install appends a boot line on every launch for years. Cap the
+# file so a small disk cannot fill, and keep the previous file as .1 so the
+# story of a crash is not lost when the cap is reached.
+CRASH_LOG_MAX_BYTES = 2 * 1024 * 1024
 
 def force_log(msg):
     try:
+        if os.path.exists(crash_log_path) and os.path.getsize(crash_log_path) > CRASH_LOG_MAX_BYTES:
+            os.replace(crash_log_path, crash_log_path + ".1")
         with open(crash_log_path, "a", encoding="utf-8") as f:
             f.write(f"{msg}\n")
     except OSError:
