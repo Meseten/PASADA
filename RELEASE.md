@@ -1,7 +1,13 @@
 # Releasing PASADA
 
-*Current version: 0.82.21 (December 20, 2026). The version record and the
+*Current version: 0.82.23 (December 20, 2026). The version record and the
 software counts are listed in `CURRENT_STATE.md` in the repository root.*
+
+**Do not reuse a published version.** The `v0.82.22` tag and release already
+exist for commit `af08b71` (the last automated build). They do not contain the
+0.82.23 fixes. Check `git tag --list "v<version>"` and
+`gh release view "v<version>"` before you build. If either already exists,
+pick the next version.
 
 **Upgrade the whole office together.** 0.82.16 changed the sync wire format:
 the pull response is now encrypted and plaintext responses are refused. A

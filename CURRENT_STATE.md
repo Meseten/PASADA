@@ -5,7 +5,7 @@ values can be re-measured.
 
 | Item | Value | How measured |
 |---|---|---|
-| Application version | 0.82.21 | `frontend/package.json` |
+| Application version | 0.82.23 | `frontend/src-tauri/tauri.conf.json` |
 | Backend tests | 258 collected, 249 test functions, 25 files | `venv/bin/python -m pytest --collect-only -q` |
 | Frontend tests | 53, in 12 files | `npx vitest run` |
 | Browser tests | 15 tests in chromium from 14 spec cases in 4 files (4 packaged smoke, 5 core flows, 4 window sizes, 2 Inactive page); all passed on December 11, 2026 | `npx playwright test --project=chromium` |

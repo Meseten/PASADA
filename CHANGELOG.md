@@ -5,7 +5,7 @@ notes. Use the three headings so the office can see what is new, what changed,
 and what was fixed.
 
 When you release a version, rename `Unreleased` to that version, for example
-`## v0.82.22`, and leave a new empty `## Unreleased` section on top.
+`## v0.82.23`, and leave a new empty `## Unreleased` section on top.
 
 ## Unreleased
 
@@ -17,7 +17,7 @@ When you release a version, rename `Unreleased` to that version, for example
   export on a real Windows PC.
 - Run the browser tests against the next build.
 
-## v0.82.22
+## v0.82.23
 
 ### New
 
@@ -43,6 +43,13 @@ When you release a version, rename `Unreleased` to that version, for example
 - A failed PDF conversion could return an old PDF from an earlier run.
 - Deleted, restored, renamed, or synced records could show stale dashboard and
   summary preview numbers until the short cache expired.
+
+## v0.82.22
+
+### Changed
+
+- Last release built by the old automated workflow, from commit `af08b71`. It
+  does not include the fixes and changes listed under `v0.82.23`.
 
 ## v0.82.21
 
