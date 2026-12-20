@@ -9,7 +9,13 @@ When you release a version, rename `Unreleased` to that version, for example
 
 ## Unreleased
 
-_Nothing yet._
+### Pending
+
+- Run the Windows acceptance script in `docs/WINDOWS_UAT.md` on office
+  hardware.
+- Check a signed Windows install, an in-app update replacement, and Word PDF
+  export on a real Windows PC.
+- Run the browser tests against the next build.
 
 ## v0.82.22
 
