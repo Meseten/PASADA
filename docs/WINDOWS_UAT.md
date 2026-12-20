@@ -1,8 +1,9 @@
 # PASADA Windows UAT and release acceptance
 
 **Target:** Windows 10 22H2 and Windows 11 23H2 or newer, x64, WebView2 installed
-**Build under test:** the signed NSIS installer built with the steps in
-`RELEASE.md` for the version being deployed (currently 0.82.23)
+**Build under test:** the signed NSIS installer produced by
+`.github/workflows/release.yml` for the version being deployed (the next push
+to `main` releases 0.82.24)
 **Status:** this is the acceptance script, not a record of a completed Windows run.
 The development machine is Linux, so every item below still has to be executed on
 the office hardware and signed off. Items already proven on Linux are marked
@@ -42,7 +43,9 @@ first-run defect.
    functional failures. The one known write-throughput timing miss is recorded
    in `AUDIT.md` section 14.
 3. The GitHub Release description lists what is new, what changed, and what was
-   fixed for this version, from `CHANGELOG.md`.
+   fixed for this version, from `CHANGELOG.md`. The Windows smoke step in
+   `release.yml` was read; a skipped or failed smoke is a manual-install
+   warning, not a pass.
 4. The tester has an Admin account and a Clerk account, and knows the backup
    password if encryption is enabled.
 
@@ -156,7 +159,7 @@ first-run defect.
 | Reliability | A5, D4, H5, H6, crash-log boot, restart after update | Linux boot and updater build pass; Windows install and kill pending |
 | Security | G1 to G10, THREAT_MODEL review | Code and Linux checks pass; Windows ACL and SmartScreen checks pending |
 | Maintainability | Version lockstep, tests, audit, this UAT script | Pass across the four version fields and the suites |
-| Portability | NSIS install, per-user data path, offline operation | Windows packaging built by CI; install pending |
+| Portability | NSIS install, per-user data path, offline operation | Windows packaging built by the release workflow; install pending |
 
 The detailed quality mapping remains in `ISO25010_COMPLIANCE.md`. This table is the
 release-acceptance view, not a replacement.

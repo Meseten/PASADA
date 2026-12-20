@@ -12,7 +12,7 @@ values can be re-measured.
 | Frontend typecheck | clean | `npx tsc --noEmit` |
 | Lint | clean | `npx eslint src` |
 | Manual | 43 pages, 15 figures, 17 tables | `pdfinfo PASADA_Software_Manual_Guide.pdf` |
-| Release process | Manual. No GitHub Actions workflows. Every release has notes in `CHANGELOG.md` with New, Changed, and Fixed items | `RELEASE.md`, `frontend/scripts/release-notes.mjs` |
+| Release process | Automatic on every push to `main` through `.github/workflows/release.yml`: tests, version bump, release notes cut from `CHANGELOG.md`, signed Windows and Linux builds, `latest.json`, GitHub Release. A push stops early when `Unreleased` has no change items | `.github/workflows/release.yml`, `RELEASE.md`, `frontend/scripts/cut-changelog.mjs` |
 | Export status values | `ALL`, `ACTIVE`, `FLAGGED`, `REVOKED`, `VACANT`, `INACTIVE` | `backend/main.py`, `EXPORT_STATUS_VALUES` |
 
 ## Where things live

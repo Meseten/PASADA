@@ -1,8 +1,8 @@
 # Testing PASADA on Linux (Zorin OS)
 
-*Note: the GitHub Actions workflow was removed on December 20, 2026. Releases
-are manual; the steps are in `RELEASE.md`. Old rows below that name `release.yml`
-are kept as historical records.*
+*Note: the GitHub Actions release workflow was restored on December 20, 2026.
+A push to `main` runs the tests, bumps the version, takes the release notes from
+`CHANGELOG.md`, and publishes the release. See `RELEASE.md`.*
 
 Two programs run at the same time: the **engine** (the hidden backend) and the
 **screens** (what you see and click). Open two terminal windows.

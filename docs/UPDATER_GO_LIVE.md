@@ -13,13 +13,15 @@ still has to happen before a Linux office machine can update itself.
 
 ## What exists and works today
 
-- Releases are made by hand with the steps in `RELEASE.md`. There are no
-  GitHub Actions workflows. Each release bumps the four version files, adds
-  its notes to `CHANGELOG.md`, builds the signed NSIS and MSI installers and
-  the signed AppImage plus `.AppImage.tar.gz` updater bundle, builds one
-  `latest.json`, and publishes the GitHub Release with the notes.
+- Every push to `main` releases. `.github/workflows/release.yml` runs five
+  jobs: `verify` (version guard, release-notes check, lint, typecheck, vitest,
+  next build, pytest, Playwright), `prepare` (bump, stamp all four version
+  files and `Cargo.lock`, cut the notes from `CHANGELOG.md`, tag),
+  `release-windows` (signed NSIS + MSI), `release-linux` (signed AppImage and
+  the `.AppImage.tar.gz` updater bundle), and `publish` (one `latest.json`,
+  then the GitHub Release with that version's notes).
 - `latest.json` is built by `frontend/scripts/build-latest-json.mjs`. The
-  release step calls it with `--require windows-x86_64 --require linux-x86_64`,
+  publish job calls it with `--require windows-x86_64 --require linux-x86_64`,
   so a release cannot go out with one platform silently missing. Each entry
   points at a signed artifact and embeds that artifact's minisign signature.
 - The manifest endpoint and the minisign public key live in
@@ -30,8 +32,8 @@ still has to happen before a Linux office machine can update itself.
   step stops at linuxdeploy,   `build:linux` produces only the AppImage, so the
   tarball is made and signed with `tar` plus `npx tauri signer sign` as
   `RELEASE.md` step 3 describes. Without that step the manifest has no
-  `linux-x86_64` entry, and the `--require linux-x86_64` check refuses to
-  write it.
+  `linux-x86_64` entry, and the publish job's `--require linux-x86_64` check
+  refuses to write it.
 - The app side is complete: `check_for_app_update` (version probe only, never
   downloads), `prepare_app_update` (background download plus signature
   verification, cached for install), and `install_app_update` in
@@ -43,8 +45,9 @@ still has to happen before a Linux office machine can update itself.
   would otherwise keep the files the installer needs to replace.
 - Four version fields must agree: `tauri.conf.json`, `Cargo.toml`,
   `APP_VERSION` on the settings page, and `.github/version.txt`.
-  `npm run check:versions` fails when they do not. Run it before anything is
-  built.
+  `npm run check:versions` fails when they do not, and CI runs it before
+  anything is built and again after stamping. `npm run` has `check:versions`
+  for local runs.
 
 ## The one remaining gap: no Linux package in the newest release
 
@@ -62,9 +65,9 @@ Consequences, both correct behaviour rather than bugs:
   entry, and the card says a package has not been published for this operating
   system. Nothing is downloaded or changed.
 
-Each manual release closes this, because `build-latest-json.mjs` is run with
-`--require windows-x86_64 --require linux-x86_64` and refuses to write a
-manifest without both platform entries.
+The release workflow closes this, because the publish job runs
+`build-latest-json.mjs` with `--require windows-x86_64 --require linux-x86_64`
+and refuses to write a manifest without both platform entries.
 
 ## The flip that already happened
 
@@ -99,14 +102,14 @@ Run this once per operating system you actually deploy.
 - The same message on an OLD version means GitHub is not serving the manifest.
   Open `https://github.com/Meseten/PASADA/releases/latest/` in a signed-out
   browser window. If that 404s, visibility regressed. If `latest.json` is
-  missing from the release, the release was published without it; rebuild the
-  manifest and re-upload it before changing anything.
+  missing from the release, the last release run failed; check the Actions
+  tab before changing anything.
 - "No update package has been published for this operating system" on Linux
-  means the newest release has no Linux entry. Install that release by hand
-  from the release page, or publish a new release with both platforms.
+  means the newest release has no Linux entry. Wait for the next release, or
+  install that release by hand from the release page.
 - A red "could not be proven official" means a signature or key mismatch. Do
   not force it. The build key and the embedded pubkey must come from the same
-  `tauri signer generate` pair, and the signing variables
+  `tauri signer generate` pair, and the repository secrets
   (`TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]`) hold the signing half.
 - Offline offices need nothing here. The updater only talks to GitHub when
   someone presses Check (or the daily or weekly schedule fires), and LAN

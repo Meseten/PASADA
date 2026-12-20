@@ -132,9 +132,9 @@ it.
 
 **Mitigation.** The Tauri updater verifies the minisign signature of every
 bundle against the public key embedded in the app binary before installing.
-Releases are published only by hand with the signed steps in `RELEASE.md`, from
-this repository, with the private signing key. A corrupted or tampered
-installer cannot run.
+Releases are published only by the tag-triggered GitHub Actions release workflow
+from this repository, with the signing key kept in repository secrets. A
+corrupted or tampered installer cannot run.
 
 ### Threat 7: Backup archive read from lost or stolen media
 

@@ -294,8 +294,8 @@ protection badly. It now states the true inventory — 14 hard-gated Admin endpo
   connection. The release pipeline now builds Windows and Linux and merges one
   `latest.json` that requires both, and `RELEASE.md` documents the release
   path end to end: checks, version bump, `CHANGELOG.md` release notes,
-  sidecar, signing, `latest.json`, publish, verify. The GitHub Actions
-  workflow was removed later; releases are manual now. On a machine where
+  sidecar, signing, `latest.json`, publish, verify. The release workflow was
+  restored with release notes cut from `CHANGELOG.md`. On a machine where
   Tauri's AppImage bundling stops at linuxdeploy, the `.AppImage.tar.gz`
   updater bundle is made and signed by hand, which `RELEASE.md` records.
 - ✅ **4-flow E2E** against the real desktop stack. See §5a.
@@ -406,8 +406,8 @@ protection badly. It now states the true inventory — 14 hard-gated Admin endpo
   `docs/TESTING_AUDIT.md`, not hidden, and the gates remain tsc, build and
   the test batteries.
 - ✅ **Documentation truth**: CI references pointed at a
-  `.github/workflows/build-windows.yml` that no longer exists (the workflow
-  was later removed for manual releases), the sidecar spec now pins 20 hidden imports
+  `.github/workflows/build-windows.yml` that no longer exists (the workflow is
+  now `release.yml`), the sidecar spec now pins 20 hidden imports
   (documented 12), `release.yml` quoted version 0.82.7 while
   `.github/version.txt` holds 0.82.14, and test counts were 205/218 in
   places where the suites now hold 231.

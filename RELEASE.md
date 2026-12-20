@@ -5,6 +5,7 @@ software counts are listed in `CURRENT_STATE.md` in the repository root.*
 
 **Do not reuse a published version.** The `v0.82.22` tag and release already
 exist for commit `af08b71` (the last automated build). They do not contain the
+0.82.23 fixes. The next push to `main` releases `0.82.24`, which carries the
 0.82.23 fixes. Check `git tag --list "v<version>"` and
 `gh release view "v<version>"` before you build. If either already exists,
 pick the next version.
@@ -31,15 +32,25 @@ document pipeline only works on Windows, so nothing on the Linux machine is
 exercised by the Linux job beyond packaging; that is fine because both jobs
 ship the same signed Python sidecar built by the same spec.
 
-Releases are made by hand with the steps below. There are no GitHub Actions
-workflows. Run the checks on the machine where you build, bump the four version
-files, write the release notes in `CHANGELOG.md`, build the signed artifacts,
-make `latest.json`, then publish the GitHub Release with those notes.
+There are two ways to get a release out:
 
-Every release must have a description. The notes live in `CHANGELOG.md` under
-the released version, with three headings: **New**, **Changed**, and **Fixed**.
-The helper `frontend/scripts/release-notes.mjs` reads that section and refuses
-to print an empty or missing one.
+1. **CI (both platforms, routine path):** push to `main`. `.github/workflows/release.yml`
+   runs five jobs: `verify` (version guard, release-notes check, lint,
+   typecheck, vitest, next build, pytest, Playwright), `prepare` (bump, stamp
+   all four version files and `Cargo.lock`, cut the changelog notes, tag),
+   `release-windows` (signed NSIS/MSI), `release-linux` (signed AppImage and
+   `.AppImage.tar.gz`), and `publish` (one `latest.json` covering both
+   platforms, then the GitHub Release with the notes for that version).
+2. **By hand (fallback):** when CI is unavailable or you need a specific
+   build, the manual steps below produce the same artifacts and manifest.
+
+Every release must have a description. The notes live in `CHANGELOG.md` with
+**New**, **Changed**, and **Fixed** headings. On a push to `main`, the notes
+must be under `## Unreleased`; `prepare` moves that section to
+`## v<version>` and leaves a fresh empty `Unreleased` on top. The `verify` job
+runs `frontend/scripts/cut-changelog.mjs --check` and stops the release early
+when `Unreleased` has no change items. `frontend/scripts/release-notes.mjs`
+reads the released section and refuses to print an empty or missing one.
 
 That endpoint is
 `https://github.com/Meseten/PASADA/releases/latest/download/latest.json`, so a
@@ -61,8 +72,14 @@ other OS just says "up to date" forever.
 
 ## 1. Bump the version
 
-Run the checks first: `npx eslint src`, `npx tsc --noEmit`, `npx vitest run`,
-`npm run build` in `frontend/`, and `python -m pytest -q` in `backend/`.
+(Skip the edits below on the CI path. CI runs the checks and stamps the
+version. It bumps the PATCH number on every push to `main`; a pushed `v*` tag
+releases that tag's version verbatim. MINOR/MAJOR jumps are a one-line edit to
+`.github/version.txt` before pushing.)
+
+For the manual path, run the checks first: `npx eslint src`, `npx tsc --noEmit`,
+`npx vitest run`, `npm run build` in `frontend/`, and `python -m pytest -q` in
+`backend/`.
 
 Four places must agree. Pick the next version by hand (PATCH for fixes, MINOR
 for features, MAJOR for breaking changes):
@@ -76,16 +93,22 @@ for features, MAJOR for breaking changes):
 
 The installer filename, the About page, and the update manifest all read these
 values; a mismatch makes the updater consider the new build "already
-installed". `npm run check:versions` fails when the four disagree.
+installed". `npm run check:versions` fails when the four disagree. On the
+manual path, also update the `app` package version in
+`frontend/src-tauri/Cargo.lock` so it matches `Cargo.toml`.
 
-Then write the release notes. Rename `## Unreleased` in `CHANGELOG.md` to
-`## v<version>` (for example `## v0.82.22`), keep the **New**, **Changed**, and
-**Fixed** headings, and add a fresh `## Unreleased` section above it. Check the
-section with:
+Then handle the release notes. CI does this automatically with
+`frontend/scripts/cut-changelog.mjs`. On the manual path, write the notes under
+`## Unreleased` in `CHANGELOG.md` and run:
 
 ```bash
+node frontend/scripts/cut-changelog.mjs "$VERSION"
 node frontend/scripts/release-notes.mjs "$VERSION"
 ```
+
+The first command moves `Unreleased` to `## v<version>`, keeps the **New**,
+**Changed**, and **Fixed** headings, and adds a fresh `Unreleased` on top. The
+second prints the notes and fails when the section is missing or empty.
 
 ## 2. Build the Python sidecar (ONEDIR folder)
 
@@ -115,7 +138,10 @@ packaging bug.
 
 ONEDIR is deliberate. The earlier onefile build self-extracted roughly 106 MB
 into a temporary folder on every launch, which measured as the dominant part of
-cold boot on the office machine; a folder unpacks once at install time.
+cold boot on the office machine; a folder unpacks once at install time. CI
+uses this same spec and the same copy step (`.github/workflows/release.yml`,
+"Build Python Backend (onedir)"), so the manual path and CI produce the same
+layout.
 
 ## 3. Build and sign the Tauri app
 
@@ -182,7 +208,8 @@ new installer.
 ## 4. Generate `latest.json`
 
 Collect every signed asset from both platforms into one folder and let the
-shared script build the manifest.
+shared script build the manifest. CI uses this exact command, so a manual
+release cannot drift from CI's.
 
 ```bash
 mkdir -p release-assets
@@ -202,8 +229,12 @@ checked. The download URLs must match the release tag **exactly**
 
 ## 5. Publish the GitHub Release
 
-Upload the installers, their `.sig` files, `latest.json`, **and** the release
-notes to a release tagged `v<version>`. With the GitHub CLI:
+CI's `publish` job builds `release-notes.md` with
+`frontend/scripts/release-notes.mjs` and uploads it as the GitHub Release body
+through `softprops/action-gh-release`.
+
+On the manual path, upload the installers, their `.sig` files, `latest.json`,
+**and** the release notes to a release tagged `v<version>`. With the GitHub CLI:
 
 ```bash
 node frontend/scripts/release-notes.mjs "$VERSION" > release-notes.md
@@ -280,9 +311,10 @@ ISO/IEC 25010 release view and sign-off block, is `docs/WINDOWS_UAT.md`.
 4. **WebView2.** The default `downloadBootstrapper` needs internet during
    install. If any office PC is offline, switch to `offlineInstaller` and
    accept an installer roughly 150 MB larger.
-5. **Packaged smoke.** Install the NSIS setup on a test PC, launch the app,
-   and confirm `/health` answers. No automated runner does this now, so the
-   build must be installed and started on Windows before it goes to the office.
+5. **Packaged smoke.** The `release-windows` job installs the NSIS setup
+   silently, launches the installed app and waits for `/health`. It is marked
+   non-blocking, so read its log after every tag. Also install and start the
+   build on a real office PC before rollout.
 6. **Update once by hand.** Install the previous release, save a record, let
    Settings > App Updates install the new one, then confirm the new version,
    the saved record and the backend all survive. This is the only check that

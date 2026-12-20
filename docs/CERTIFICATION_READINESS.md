@@ -23,8 +23,9 @@ happened. The repository contains an internal mapping, not a certificate.
 What can be said truthfully today:
 
 - The internal quality mapping is complete and current.
-- The Linux verification gate is green on this machine. Releases are manual
-  now; run the checks listed in `RELEASE.md` before each release.
+- The Linux verification gate is green on this machine. Releases run through
+  the GitHub Actions release workflow, which runs the same checks before it
+  builds. Every release takes its notes from `CHANGELOG.md`.
 - A local security penetration test passed all 50 checks after the findings
   were fixed.
 - The Windows acceptance script is prepared but has not been executed.
@@ -92,7 +93,8 @@ failure of the registry.
    repository.
 5. **Performance budgets are not met on this host.** They must pass or be
    formally accepted with hardware evidence.
-6. **CI is not green on the remote.** The local version stamps are uncommitted.
+6. **CI status must be read after each release push.** Check the `verify` job
+   and the published release assets before telling the office to update.
    A push will also trigger the next automatic release.
 7. **No formal requirements baseline signed by the customer.** The office must
    accept the scope and the acceptance cases.

@@ -264,7 +264,7 @@ A scratch database auto-migrates on first boot; the first account created on it 
 
 **Status: hardening release candidate 0.82.23, pending the Windows acceptance run and a signed package built with the office key.** The current source tree is 0.82.23 (documentation reviewed December 20, 2026); counts and versions are kept in `AUDIT.md` in the repository root and `CURRENT_STATE.md` in this folder.
 
-**Version note.** The source tree is 0.82.23. The published `v0.82.22` release was the last automated build and does not contain the 0.82.23 fixes. Releases are manual now. Bump the four version files and the `CHANGELOG.md` entry together when you cut a release.
+**Version note.** The source tree is 0.82.23. The published `v0.82.22` release does not contain the 0.82.23 fixes. Releases are automatic again: a push to `main` bumps the patch version (the next one is 0.82.24), cuts the release notes from `CHANGELOG.md`, and publishes the GitHub Release.
 
 Verified working, with evidence in `AUDIT.md`:
 
@@ -277,14 +277,14 @@ Before handing a build to the office:
 
 1. **Windows-only packaging.** The document pipeline uses Microsoft Word; the Linux environment used for development cannot produce print-ready PDFs. Build installers on Windows (`npm run tauri build`). On Linux the same app is packaged as a single-file AppImage with no install (`npm run build:linux`, see `docs/TESTING_ON_LINUX.md`); it prints through the system print dialog instead of Word.
 2. **Version lockstep.** `tauri.conf.json`, `Cargo.toml`, and `APP_VERSION` must match (see `RELEASE.md`).
-3. **Updater endpoint.** Releases must be published to the official GitHub releases page with valid minisign signatures, or update checks fail by design. Running the release steps does this; verify the release page shows `latest.json` before telling the office to check for updates.
+3. **Updater endpoint.** Releases must be published to the official GitHub releases page with valid minisign signatures, or update checks fail by design. The release workflow does this; verify the release page shows `latest.json` before telling the office to check for updates.
 4. **Office network.** UDP broadcast must be allowed on the office router for discovery; machines find each other only on the same subnet and need no internet connection. A Wi-Fi guest network or a router's "client isolation" setting blocks computer-to-computer traffic and must be off.
 5. **First-run account.** Create the real office account on first launch of the packaged build; signup closes permanently after that.
 6. **Windows acceptance.** Run `docs/WINDOWS_UAT.md` on the office hardware. It covers clean install, upgrade, Word PDF output, firewall, ACLs, lockout, sync, restore, and update rollback checks, and it is the sign-off document for the deployment.
 
 ## Releasing
 
-Releases are manual. There are no GitHub Actions workflows. Bump the version in the four version files, add the release notes to [CHANGELOG.md](CHANGELOG.md), build the signed installers, make `latest.json`, then publish the GitHub Release with the notes from `CHANGELOG.md`. Full steps, the artifact list, and the troubleshooting table live in [RELEASE.md](RELEASE.md).
+Releases are automatic again. Push to `main` and `.github/workflows/release.yml` runs the tests, bumps the patch version in the four version files and `Cargo.lock`, moves `Unreleased` in [CHANGELOG.md](CHANGELOG.md) to the new `v<version>` section for the GitHub Release notes, tags the commit, builds the signed Windows and Linux installers, makes `latest.json`, and publishes the GitHub Release. Write what is new, changed, or fixed under `Unreleased` before you push; the release stops early when that section is empty. MINOR/MAJOR jumps are a one-line edit to `.github/version.txt`. The manual fallback, artifact list, and troubleshooting table live in [RELEASE.md](RELEASE.md).
 
 ## Troubleshooting
 

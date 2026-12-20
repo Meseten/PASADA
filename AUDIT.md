@@ -371,9 +371,9 @@ The download happens while the app is still serving requests, so an office compu
 
 ### 14.3 Known limitations
 
-- Windows install, update replacement, Word PDF rendering, firewall prompts, and Authenticode signing cannot be run on this Linux machine. Releases are manual now, so the installer must be installed and started on a Windows PC before release. The full acceptance script is `docs/WINDOWS_UAT.md`; it is prepared but not executed, so no Windows pass is claimed.
+- Windows install, update replacement, Word PDF rendering, firewall prompts, and Authenticode signing cannot be run on this Linux machine. The release workflow runs a non-blocking Windows install smoke, and the installer must also be installed and started on a real Windows PC before rollout. The full acceptance script is `docs/WINDOWS_UAT.md`; it is prepared but not executed, so no Windows pass is claimed.
 - The API still binds `0.0.0.0` by default so LAN sync works. Middleware now answers only `/api/sync/pull` to a non-loopback caller; every other route, including auth, admin, diagnostics, downloads, and `/health`, is loopback-only. Sync pulls require the HMAC cluster signature and return an AES-256-GCM envelope bound to the request nonce. `PASADA_API_HOST=127.0.0.1` is the standalone override.
-- The version files are committed at 0.82.23. The published `v0.82.22` release does not contain the 0.82.23 fixes. The next release is made by hand with the steps in `RELEASE.md`.
+- The version files are committed at 0.82.23. The published `v0.82.22` release does not contain the 0.82.23 fixes. Releases are automatic again through `.github/workflows/release.yml`; every release takes its notes from `CHANGELOG.md`.
 - The local AppImage is signed with a throwaway development key and has no published `.sig` or updater tarball. Office machines must receive a release built with the office signing key.
 - The write-throughput budget misses on this loaded host. The product remains within the documented functional behaviour; the budget needs a quiet machine or a deliberate threshold review, not a skipped assertion.
 

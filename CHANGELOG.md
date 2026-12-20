@@ -4,10 +4,33 @@ Every release gets a section here. Copy the section into the GitHub Release
 notes. Use the three headings so the office can see what is new, what changed,
 and what was fixed.
 
-When you release a version, rename `Unreleased` to that version, for example
-`## v0.82.23`, and leave a new empty `## Unreleased` section on top.
+On a push to `main`, the release workflow reads `Unreleased`. It moves those
+notes to `## v<version>` for the GitHub Release and leaves a fresh empty
+`Unreleased` section on top. Write what is new, changed, or fixed under
+`Unreleased` before you push. On the manual path, run
+`node frontend/scripts/cut-changelog.mjs <version>`.
 
 ## Unreleased
+
+### New
+
+- Automatic GitHub Actions release is back. A push to `main` runs the tests,
+  bumps the patch version, cuts the release notes, builds the signed Windows
+  and Linux packages, and publishes the GitHub Release.
+- Includes the template fixes, preview refresh, and dashboard pie chart
+  changes listed under `v0.82.23`.
+
+### Changed
+
+- Every automatic release now takes its GitHub Release description from
+  `CHANGELOG.md`. A push to `main` fails early when `Unreleased` has no change
+  items.
+- Version stamping now updates `Cargo.lock` too.
+
+### Fixed
+
+- A release could go out with an old, hard-coded description instead of the
+  notes for that version.
 
 ### Pending
 
@@ -15,7 +38,6 @@ When you release a version, rename `Unreleased` to that version, for example
   hardware.
 - Check a signed Windows install, an in-app update replacement, and Word PDF
   export on a real Windows PC.
-- Run the browser tests against the next build.
 
 ## v0.82.23
 
