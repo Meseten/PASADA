@@ -4785,7 +4785,7 @@ async def generate_batch_docs(payload: BatchGenerateRequest, current_user: User 
                 word.Quit()  # Quit only once at the very end
             try:
                 pythoncom.CoUninitialize()
-            except:
+            except Exception:
                 pass
     else:
         # Linux LibreOffice batch conversion (chunked to prevent ARG_MAX shell limits)

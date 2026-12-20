@@ -262,13 +262,13 @@ A scratch database auto-migrates on first boot; the first account created on it 
 
 ## Packaging and deployment readiness
 
-**Status: hardening release candidate 0.82.23, pending the Windows acceptance run and a signed package built with the office key.** The current source tree is 0.82.23 (documentation reviewed December 20, 2026); counts and versions are kept in `AUDIT.md` in the repository root and `CURRENT_STATE.md` in this folder.
+**Status: hardening release candidate 0.82.24, pending the Windows acceptance run and a signed package built with the office key.** The current source tree is 0.82.24 (documentation reviewed December 20, 2026); counts and versions are kept in `AUDIT.md` in the repository root and `CURRENT_STATE.md` in this folder.
 
-**Version note.** The source tree is 0.82.23. The published `v0.82.22` release does not contain the 0.82.23 fixes. Releases are automatic again: a push to `main` bumps the patch version (the next one is 0.82.24), cuts the release notes from `CHANGELOG.md`, and publishes the GitHub Release.
+**Version note.** The source tree is 0.82.24. The next push to `main` releases 0.82.25. Releases are automatic: a push to `main` bumps the patch version, cuts the release notes from `CHANGELOG.md`, and publishes the GitHub Release.
 
 Verified working, with evidence in `AUDIT.md`:
 
-- Records, renewals, Change Motor, deletes with undo, edits, certificates, summaries, batch printing, exports: covered by the backend test suite (258 collected, 249 test functions in 25 files) and live click-through. The backend suite ran on December 20, 2026: 258 of 258 passed, using the longer wall-clock limits for slower machines. `npm audit --omit=dev` found 0 vulnerabilities. The frontend suite passed 53 tests in 12 files, `tsc --noEmit` and `eslint src` were clean, and `npm run build` passed, on the same day. Playwright passed all 15 chromium tests on December 12, 2026. A local security penetration test passed 52 of 52 checks, recorded in `docs/SECURITY_PENTEST.md`.
+- Records, renewals, Change Motor, deletes with undo, edits, certificates, summaries, batch printing, exports: covered by the backend test suite (258 collected, 249 test functions in 25 files) and live click-through. The backend suite ran on December 20, 2026: 258 of 258 passed, using the longer wall-clock limits for slower machines. `npm audit --omit=dev` found 0 vulnerabilities. The frontend suite passed 53 tests in 12 files, `tsc --noEmit` and `eslint src` were clean, and `npm run build` passed, on the same day. Playwright passed all 15 chromium tests on December 20, 2026. A local security penetration test passed 52 of 52 checks, recorded in `docs/SECURITY_PENTEST.md`.
 - LAN sync: signed discovery and pulls verified end to end, including replay, stale, wrong-secret, and wrong-address refusals. Two real engines on one isolated network segment (no internet at all) discovered each other, auto-paired, and exchanged records in one cycle in both directions, also when one of them advertised a wrong network-card address. The two packaged AppImage builds (0.82.14, built December 5, 2026) were run the same way on that segment with no route off it: they paired in about 2 seconds, both Connections cards showed the other computer, both Test computers now reports said "Connected and trusted", both showed the same cluster fingerprint, and a record created on one arrived on the other in about 2 seconds.
 - Updates: check, background prepare, three install preferences, signature verification; the Rust side is `cargo check`-clean.
 - Both themes fully styled, tooltips and popovers verified against every window edge, no page overflow.
@@ -276,7 +276,7 @@ Verified working, with evidence in `AUDIT.md`:
 Before handing a build to the office:
 
 1. **Windows-only packaging.** The document pipeline uses Microsoft Word; the Linux environment used for development cannot produce print-ready PDFs. Build installers on Windows (`npm run tauri build`). On Linux the same app is packaged as a single-file AppImage with no install (`npm run build:linux`, see `docs/TESTING_ON_LINUX.md`); it prints through the system print dialog instead of Word.
-2. **Version lockstep.** `tauri.conf.json`, `Cargo.toml`, and `APP_VERSION` must match (see `RELEASE.md`).
+2. **Version lockstep.** `tauri.conf.json`, `Cargo.toml`, `APP_VERSION`, and `.github/version.txt` must match, and `Cargo.lock` must match too (see `RELEASE.md`).
 3. **Updater endpoint.** Releases must be published to the official GitHub releases page with valid minisign signatures, or update checks fail by design. The release workflow does this; verify the release page shows `latest.json` before telling the office to check for updates.
 4. **Office network.** UDP broadcast must be allowed on the office router for discovery; machines find each other only on the same subnet and need no internet connection. A Wi-Fi guest network or a router's "client isolation" setting blocks computer-to-computer traffic and must be off.
 5. **First-run account.** Create the real office account on first launch of the packaged build; signup closes permanently after that.

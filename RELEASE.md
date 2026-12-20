@@ -1,14 +1,13 @@
 # Releasing PASADA
 
-*Current version: 0.82.23 (December 20, 2026). The version record and the
+*Current version: 0.82.24 (December 20, 2026). The version record and the
 software counts are listed in `CURRENT_STATE.md` in the repository root.*
 
-**Do not reuse a published version.** The `v0.82.22` tag and release already
-exist for commit `af08b71` (the last automated build). They do not contain the
-0.82.23 fixes. The next push to `main` releases `0.82.24`, which carries the
-0.82.23 fixes. Check `git tag --list "v<version>"` and
-`gh release view "v<version>"` before you build. If either already exists,
-pick the next version.
+**Do not reuse a published version.** The `v0.82.22` release was the old
+automated build. `v0.82.24` carries the 0.82.23 template, preview, and
+dashboard fixes. The next push to `main` releases `0.82.25`. Check
+`git tag --list "v<version>"` and `gh release view "v<version>"` before you
+build. If either already exists, pick the next version.
 
 **Upgrade the whole office together.** 0.82.16 changed the sync wire format:
 the pull response is now encrypted and plaintext responses are refused. A
@@ -112,6 +111,24 @@ second prints the notes and fails when the section is missing or empty.
 
 ## 2. Build the Python sidecar (ONEDIR folder)
 
+Windows build prerequisites: Python 3.12, Node.js 20 or newer, Rust stable with
+the MSVC Build Tools (C++ workload) for Tauri, Microsoft Word for PDF checks,
+and the office signing key file.
+
+Windows PowerShell (recommended on the build PC):
+
+```powershell
+cd backend
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+pyinstaller --clean --noconfirm pasada-backend.spec
+New-Item -ItemType Directory -Force ..\frontend\src-tauri\backend | Out-Null
+Copy-Item -Recurse -Force .\dist\pasada-backend\* ..\frontend\src-tauri\backend\
+```
+
+Git Bash on Windows or Linux:
+
 ```bash
 cd backend
 pip install -r requirements.txt
@@ -145,17 +162,28 @@ layout.
 
 ## 3. Build and sign the Tauri app
 
-```bash
+The updater refuses unsigned bundles, so the signing variables are mandatory.
+Without them the build succeeds but produces no `.sig` files, and step 4
+fails. Do not use `cmd.exe` `set` with the key file contents: it breaks on
+newlines and special characters.
+
+Windows PowerShell (recommended):
+
+```powershell
 cd frontend
-npm install
-set TAURI_SIGNING_PRIVATE_KEY=<key file contents>
-set TAURI_SIGNING_PRIVATE_KEY_PASSWORD=<passphrase>
-npm run tauri build
+npm ci
+$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw C:\keys\pasada.key
+$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "<passphrase>"
+npm run tauri build -- --verbose
 ```
 
-(`export` instead of `set` under Git Bash.) The updater refuses unsigned
-bundles, so the signing env vars are mandatory — without them the build
-succeeds but produces no `.sig` files and step 4 fails.
+Git Bash on Windows or Linux (the key value is the file contents, not the path):
+
+```bash
+export TAURI_SIGNING_PRIVATE_KEY="$(cat /path/to/pasada.key)"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="<passphrase>"
+npm run tauri build -- --verbose
+```
 
 Output lands in `frontend/src-tauri/target/release/bundle/`:
 
@@ -211,20 +239,35 @@ Collect every signed asset from both platforms into one folder and let the
 shared script build the manifest. CI uses this exact command, so a manual
 release cannot drift from CI's.
 
+Run these from the repository root. In PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force release-assets | Out-Null
+Copy-Item -Force frontend/src-tauri/target/release/bundle/nsis/*.exe* release-assets/
+Copy-Item -Force frontend/src-tauri/target/release/bundle/msi/*.msi* release-assets/
+Copy-Item -Force frontend/src-tauri/target/release/bundle/appimage/*.AppImage* release-assets/
+$VERSION = (Get-Content frontend/src-tauri/tauri.conf.json | ConvertFrom-Json).version
+node frontend/scripts/build-latest-json.mjs release-assets $VERSION --require windows-x86_64 --require linux-x86_64
+```
+
+In Git Bash:
+
 ```bash
 mkdir -p release-assets
 cp frontend/src-tauri/target/release/bundle/nsis/*.exe*     release-assets/
 cp frontend/src-tauri/target/release/bundle/msi/*.msi*      release-assets/
 cp frontend/src-tauri/target/release/bundle/appimage/*.AppImage* release-assets/
 
-VERSION=<the version stamped in step 1> \
-  node frontend/scripts/build-latest-json.mjs release-assets "$VERSION" \
-    --require windows-x86_64 --require linux-x86_64
+VERSION=$(node -p "require('./frontend/src-tauri/tauri.conf.json').version")
+node frontend/scripts/build-latest-json.mjs release-assets "$VERSION" \
+  --require windows-x86_64 --require linux-x86_64
 ```
 
-The script refuses to write a manifest that names a missing file, a file with
-no `.sig`, or an empty signature, and prints the result so the URLs can be
-checked. The download URLs must match the release tag **exactly**
+Do not write `VERSION=<ver> node ... "$VERSION"` as one command: the shell
+expands `$VERSION` before assigning it, so the script receives an empty
+version. The script refuses to write a manifest that names a missing file, a
+file with no `.sig`, or an empty signature, and prints the result so the URLs
+can be checked. The download URLs must match the release tag **exactly**
 (`v<version>`), or the updater 404s on every office machine.
 
 ## 5. Publish the GitHub Release
@@ -233,13 +276,32 @@ CI's `publish` job builds `release-notes.md` with
 `frontend/scripts/release-notes.mjs` and uploads it as the GitHub Release body
 through `softprops/action-gh-release`.
 
-On the manual path, upload the installers, their `.sig` files, `latest.json`,
-**and** the release notes to a release tagged `v<version>`. With the GitHub CLI:
+On the manual path, first commit the version bump and notes, create the tag,
+and push both. The tag must point at the commit that contains the version and
+changelog entry:
+
+```bash
+git add .github/version.txt CHANGELOG.md frontend/src-tauri/tauri.conf.json frontend/src-tauri/Cargo.toml frontend/src-tauri/Cargo.lock frontend/src/app/settings/page.tsx
+git commit -m "chore: release v$VERSION"
+git tag "v$VERSION"
+git push origin main "v$VERSION"
+```
+
+Then upload the installers, their `.sig` files, `latest.json`, **and** the
+release notes to that release. With the GitHub CLI in Git Bash:
 
 ```bash
 node frontend/scripts/release-notes.mjs "$VERSION" > release-notes.md
 gh release create "v$VERSION" --title "PASADA v$VERSION" \
   --notes-file release-notes.md release-assets/*
+```
+
+In PowerShell, pass the files as an array:
+
+```powershell
+node frontend/scripts/release-notes.mjs "$VERSION" > release-notes.md
+$files = Get-ChildItem release-assets | ForEach-Object { $_.FullName }
+gh release create "v$VERSION" --title "PASADA v$VERSION" --notes-file release-notes.md $files
 ```
 
 or by hand: GitHub → releases → Draft a new release → attach the files and
@@ -277,7 +339,7 @@ that happens, delete the release and recreate it.
 
 | Symptom | Cause and fix |
 |---------|---------------|
-| Build succeeds but step 4 says "No signed updater artifacts" | Signing env vars were unset — no `.sig` files exist. Rebuild step 3 with them set; never hand-craft `.sig` files. |
+| Step 4 says "No signed updater artifact found for ..." or "has no .sig signature" | Signing env vars were unset, so no `.sig` files exist, or the asset was not collected. Rebuild step 3 with them set, copy every `.sig` beside its installer, and never hand-craft `.sig` files. |
 | `A public key has been found, but no private key` | `TAURI_SIGNING_PRIVATE_KEY` missing or empty at build time. Paste the private key file contents (starts with `untrusted comment: minisign encrypted secret key`), not the `.pub` file. |
 | App starts but the backend never answers | The `backend/` folder is missing from the bundle, or the executable inside it is not named `pasada-backend.exe`. Rebuild step 2 (ONEDIR folder, copied whole) and confirm `bundle.resources` still lists `backend/`. |
 | `checksum error` during update | Installer and `.sig` on the release page are from different builds. Rebuild and re-upload the pair; never hand-swap files. |
@@ -306,8 +368,8 @@ ISO/IEC 25010 release view and sign-off block, is `docs/WINDOWS_UAT.md`.
    installers are unsigned and SmartScreen shows "Windows protected your PC".
    For production, buy an OV or EV certificate (or use Azure Trusted Signing),
    add `bundle.windows.certificateThumbprint` plus `digestAlgorithm`, and pass
-   the certificate through the release secrets. Signing also stops antivirus
-   products from quarantining the installer.
+   the certificate through the repository secrets for the release workflow.
+   Signing also stops antivirus products from quarantining the installer.
 4. **WebView2.** The default `downloadBootstrapper` needs internet during
    install. If any office PC is offline, switch to `offlineInstaller` and
    accept an installer roughly 150 MB larger.

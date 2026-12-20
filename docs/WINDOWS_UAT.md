@@ -2,8 +2,8 @@
 
 **Target:** Windows 10 22H2 and Windows 11 23H2 or newer, x64, WebView2 installed
 **Build under test:** the signed NSIS installer produced by
-`.github/workflows/release.yml` for the version being deployed (the next push
-to `main` releases 0.82.24)
+`.github/workflows/release.yml` for the version being deployed (currently
+0.82.24; the next push to `main` releases 0.82.25)
 **Status:** this is the acceptance script, not a record of a completed Windows run.
 The development machine is Linux, so every item below still has to be executed on
 the office hardware and signed off. Items already proven on Linux are marked

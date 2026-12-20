@@ -5,8 +5,10 @@ values can be re-measured.
 
 | Item | Value | How measured |
 |---|---|---|
-| Application version | 0.82.23 | `frontend/src-tauri/tauri.conf.json` |
+| Application version | 0.82.24 | `frontend/src-tauri/tauri.conf.json` |
 | Backend tests | 258 collected, 249 test functions, 25 files | `venv/bin/python -m pytest --collect-only -q` |
+| Browser tests | 15 chromium tests in 4 spec files, all passed on December 20, 2026 | `npx playwright test --project=chromium` |
+| Security check | 52 live checks against an isolated backend | `PASADA_PENTEST_BASE=http://127.0.0.1:43999 venv/bin/python tests/live_security_pentest.py` |
 | Frontend tests | 53, in 12 files | `npx vitest run` |
 | Browser tests | 15 tests in chromium from 14 spec cases in 4 files (4 packaged smoke, 5 core flows, 4 window sizes, 2 Inactive page); all passed on December 11, 2026 | `npx playwright test --project=chromium` |
 | Frontend typecheck | clean | `npx tsc --noEmit` |

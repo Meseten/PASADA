@@ -14,9 +14,23 @@ notes to `## v<version>` for the GitHub Release and leaves a fresh empty
 
 ### New
 
+- Release and deployment docs now give working Windows PowerShell commands for
+  the sidecar build, signing key setup, manifest build, and manual publish.
+
 ### Changed
 
+- Release docs match the restored automatic workflow and explain that release
+  notes are cut from `Unreleased`. Version references updated to 0.82.24.
+
 ### Fixed
+
+- The manual manifest command no longer expands an empty `$VERSION`.
+- Windows manual build and signing steps no longer rely on bash-only commands
+  or a `set` line that breaks on multiline keys.
+- The bare `except:` in the Windows batch PDF cleanup in `backend/main.py` is
+  now `except Exception:`.
+- `npm audit` is clean again: the moderate `semver` ReDoS advisory in a
+  production dependency was fixed through the lockfile (`npm audit fix`).
 
 ## v0.82.24
 
