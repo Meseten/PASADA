@@ -9,6 +9,10 @@ When you release a version, rename `Unreleased` to that version, for example
 
 ## Unreleased
 
+_Nothing yet._
+
+## v0.82.22
+
 ### New
 
 - The dashboard pie chart shows the percent on each slice, the total in the
