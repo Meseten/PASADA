@@ -460,10 +460,15 @@ export default function Dashboard() {
     const compliantCount = stats.total_system_capacity - stats.vacant_slots - stats.flagged_pending;
     
     const pieData = [
-        { name: 'Active Operators', value: Math.max(0, compliantCount) },
-        { name: '1-Year Non-Renewal', value: stats.flagged_pending },
-        { name: '2+ Years Non-Renewal / Vacant', value: stats.vacant_slots },
+        { name: 'Active Operators', short: 'Active', value: Math.max(0, compliantCount) },
+        { name: '1-Year Non-Renewal', short: '1-Year', value: stats.flagged_pending },
+        { name: '2+ Years Non-Renewal / Vacant', short: '2+ Years', value: stats.vacant_slots },
     ];
+    const pieTotal = pieData.reduce((sum, item) => sum + item.value, 0);
+    const pieLegend = pieData.map(item => ({
+        ...item,
+        percent: pieTotal > 0 ? Math.round((item.value / pieTotal) * 100) : 0,
+    }));
 
     const activeRoutes = stats.route_breakdown.map(r => r.route);
 
@@ -822,18 +827,38 @@ export default function Dashboard() {
                         <h3 className="text-sm font-bold text-foreground">Operator Compliance</h3>
                         <p className="text-[10px] text-muted-foreground mt-0.5">Share of active, pending, and revoked operators.</p>
                     </div>
-                    <div className="flex-1 min-h-[140px] flex items-center justify-center">
+                    <div className="flex-1 min-h-[200px] flex items-center justify-center">
                         {chartsReady && (
                         <ResponsiveContainer width="100%" height="100%">
                             <PieChart>
-                                <Pie data={pieData} cx="50%" cy="50%" innerRadius={45} outerRadius={65} paddingAngle={4} dataKey="value">
+                                <Pie
+                                    data={pieData}
+                                    cx="50%" cy="50%"
+                                    innerRadius={44} outerRadius={70}
+                                    paddingAngle={3}
+                                    dataKey="value"
+                                    labelLine={false}
+                                    label={({ x, y, percent, value }) => {
+                                        if (!value) return null;
+                                        return (
+                                            <text x={x} y={y} fill="#ffffff" textAnchor="middle" dominantBaseline="central" fontSize={10} fontWeight={800}>
+                                                {Math.round((percent ?? 0) * 100)}%
+                                            </text>
+                                        );
+                                    }}
+                                >
                                     {pieData.map((entry, index) => (
                                         <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                                     ))}
                                 </Pie>
+                                <text x="50%" y="47%" textAnchor="middle" dominantBaseline="central" fontSize={20} fontWeight={900} fill="currentColor">
+                                    {pieTotal}
+                                </text>
+                                <text x="50%" y="58%" textAnchor="middle" dominantBaseline="central" fontSize={9} fontWeight={700} fill="currentColor" opacity={0.65}>
+                                    TOTAL
+                                </text>
                                 <Tooltip
-                                    formatter={(value) => [value, ""]}
-                                    separator=""
+                                    formatter={(value, name) => [`${value} operators`, name]}
                                     contentStyle={{ fontSize: '11px', borderRadius: '6px', padding: '4px 8px', fontWeight: 'bold', border: 'none', backgroundColor: '#1e293b', color: '#f8fafc' }}
                                     itemStyle={{ color: '#60a5fa' }}
                                 />
@@ -841,10 +866,16 @@ export default function Dashboard() {
                         </ResponsiveContainer>
                         )}
                     </div>
-                    <div className="flex justify-center gap-3 text-[9px] font-bold text-slate-700 dark:text-slate-200">
-                        <div className="flex items-center gap-1"><div className="w-2 h-2 bg-emerald-500 rounded-sm"></div> Active</div>
-                        <div className="flex items-center gap-1"><div className="w-2 h-2 bg-amber-500 rounded-sm"></div> 1-Year</div>
-                        <div className="flex items-center gap-1"><div className="w-2 h-2 bg-red-500 rounded-sm"></div> 2+ Years</div>
+                    <div className="mt-2 space-y-1.5 text-[10px] font-bold text-slate-700 dark:text-slate-200">
+                        {pieLegend.map((item, index) => (
+                            <div key={item.name} className="flex items-center justify-between gap-2">
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                    <div className="h-2 w-2 shrink-0 rounded-sm" style={{ backgroundColor: COLORS[index % COLORS.length] }}></div>
+                                    <span className="truncate">{item.short}</span>
+                                </div>
+                                <span className="shrink-0 font-mono tabular-nums">{item.value} ({item.percent}%)</span>
+                            </div>
+                        ))}
                     </div>
                 </div>
                 

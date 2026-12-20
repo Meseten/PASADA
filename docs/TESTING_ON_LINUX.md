@@ -1,5 +1,9 @@
 # Testing PASADA on Linux (Zorin OS)
 
+*Note: the GitHub Actions workflow was removed on December 20, 2026. Releases
+are manual; the steps are in `RELEASE.md`. Old rows below that name `release.yml`
+are kept as historical records.*
+
 Two programs run at the same time: the **engine** (the hidden backend) and the
 **screens** (what you see and click). Open two terminal windows.
 
@@ -81,7 +85,7 @@ December 8, 2026; the current values and the executed results are listed in
 `CURRENT_STATE.md` and `docs/TESTING_AUDIT.md`.
 
 ```bash
-# Backend: 257 collected tests across 25 files (endpoints, PIN pairing, sync
+# Backend: 258 collected tests across 25 files (endpoints, PIN pairing, sync
 # security, business logic, uploads, performance incl. 50k scale, backup
 # restore, protocol version, migration, restore flow). The two performance
 # tests are timing budgets: on a loaded machine they can miss (measured 0.454s
@@ -102,8 +106,8 @@ npx vitest run
 npx tsc --noEmit
 ```
 
-The main backend test files and what they pin. The suite has 25 files, 248 test functions and
-257 collected items; the table shows the ones that cover the risky paths. SBN below means the
+The main backend test files and what they pin. The suite has 25 files, 249 test functions and
+258 collected items; the table shows the ones that cover the risky paths. SBN below means the
 Sangguniang Bayan Number, the franchise number assigned to one tricycle slot:
 
 | File | Pins |

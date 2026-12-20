@@ -12,7 +12,7 @@ is in `CURRENT_STATE.md`.
 |---|---|
 | Application version | 0.82.20 |
 | HTTP endpoints | 89 (41 GET, 35 POST, 10 PUT, 3 DELETE) |
-| Backend tests | 248 test functions (257 collected), in 25 files |
+| Backend tests | 249 test functions (258 collected), in 25 files |
 | Frontend tests | 53, in 12 files |
 | `main.py` | 5,860 lines |
 
@@ -40,7 +40,7 @@ The Inactive page was rebuilt after office feedback.
 
 Verified: `tsc --noEmit` 0, eslint 0, vitest 53/53,
 `backend/tests/test_inactive_export.py` 6/6 inside a full suite run of 256 of
-256 (the slower wall-clock limits the release job uses), Playwright 15/15 in
+256 (the longer wall-clock limits for slower machines), Playwright 15/15 in
 chromium, the security harness 52/52, and live browser checks at 1280px in
 light and dark mode plus the Admin Console panel.
 
@@ -371,10 +371,10 @@ The download happens while the app is still serving requests, so an office compu
 
 ### 14.3 Known limitations
 
-- Windows install, update replacement, Word PDF rendering, firewall prompts, and Authenticode signing cannot be run on this Linux machine. The Windows smoke step in `release.yml` is non-blocking until it is seen green on a Windows runner. The full acceptance script is `docs/WINDOWS_UAT.md`; it is prepared but not executed, so no Windows pass is claimed.
+- Windows install, update replacement, Word PDF rendering, firewall prompts, and Authenticode signing cannot be run on this Linux machine. Releases are manual now, so the installer must be installed and started on a Windows PC before release. The full acceptance script is `docs/WINDOWS_UAT.md`; it is prepared but not executed, so no Windows pass is claimed.
 - The API still binds `0.0.0.0` by default so LAN sync works. Middleware now answers only `/api/sync/pull` to a non-loopback caller; every other route, including auth, admin, diagnostics, downloads, and `/health`, is loopback-only. Sync pulls require the HMAC cluster signature and return an AES-256-GCM envelope bound to the request nonce. `PASADA_API_HOST=127.0.0.1` is the standalone override.
-- The version files are committed at 0.82.20. A normal push to `main` releases 0.82.21.
-- The local AppImage is signed with a throwaway development key and has no published `.sig` or updater tarball. Office machines must receive a CI-built release.
+- The version files are committed at 0.82.21. The next release is made by hand with the steps in `RELEASE.md`.
+- The local AppImage is signed with a throwaway development key and has no published `.sig` or updater tarball. Office machines must receive a release built with the office signing key.
 - The write-throughput budget misses on this loaded host. The product remains within the documented functional behaviour; the budget needs a quiet machine or a deliberate threshold review, not a skipped assertion.
 
 ## 15. Local security verification and certification status, December 8, 2026
@@ -400,7 +400,7 @@ A live penetration test ran against an isolated loopback instance, not the offic
 
 The final harness passes 52 of 52 checks. Every high finding in the table is fixed. No critical finding was confirmed. The project is not ISO/IEC 25010 certified and does not claim to be. `docs/CERTIFICATION_READINESS.md` lists the external evidence still required: Windows UAT, independent penetration testing, Authenticode signing, a customer-signed requirements baseline, and an accredited certification audit.
 
-The backend suite now contains 257 collected tests in 25 files. The December 12, 2026 run passed 257 of 257 with the slower wall-clock limits the release job uses (1000 ms write, 2000 ms stats). The local limits stay strict at 300 ms and 500 ms. The newest test, `test_crash_log.py`, pins the size cap on `PASADA_CRASH_LOG.txt`.
+The backend suite now contains 258 collected tests in 25 files. The December 12, 2026 run passed 257 of 257 with the longer wall-clock limits for slower machines (1000 ms write, 2000 ms stats). On December 20, 2026 the suite passed 258 of 258, including the new uploaded-template regression test. The local limits stay strict at 300 ms and 500 ms. The crash log cap is pinned by `test_crash_log.py`.
 
 Known limitation, not fixed by design: deleted records stay in the `franchise_records` table with `is_deleted` set, and no retention rule purges them. They are hidden from every list and export, but the table grows with every delete. A purge needs an office policy decision (how long a delete must stay recoverable), so it is left to that decision rather than guessed. The 404 on an export with no matching row is also deliberate: the Export button is disabled at zero rows, and the message names the filters to change. An empty workbook would look like a successful report of zero operators.
 

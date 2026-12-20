@@ -262,13 +262,13 @@ A scratch database auto-migrates on first boot; the first account created on it 
 
 ## Packaging and deployment readiness
 
-**Status: hardening release candidate 0.82.20, pending the Windows acceptance run and a CI-built signed package.** The current source tree is 0.82.20 (documentation reviewed December 12, 2026); counts and versions are kept in `AUDIT.md` in the repository root and `CURRENT_STATE.md` in this folder.
+**Status: hardening release candidate 0.82.21, pending the Windows acceptance run and a signed package built with the office key.** The current source tree is 0.82.21 (documentation reviewed December 20, 2026); counts and versions are kept in `AUDIT.md` in the repository root and `CURRENT_STATE.md` in this folder.
 
-**Version note.** `v0.82.20` is the last release cut by the workflow. The patch number is bumped by CI on a push to `main`, not by hand, so do not change it in a feature branch.
+**Version note.** `v0.82.21` is the last tagged release. Releases are manual now. Bump the four version files and the `CHANGELOG.md` entry together when you cut a release.
 
 Verified working, with evidence in `AUDIT.md`:
 
-- Records, renewals, Change Motor, deletes with undo, edits, certificates, summaries, batch printing, exports: covered by the backend test suite (257 collected, 248 test functions in 25 files) and live click-through. The backend suite ran on December 12, 2026: 257 of 257 passed, using the slower wall-clock limits the release job uses. `npm audit --omit=dev` found 0 vulnerabilities. The frontend suite passed 53 tests in 12 files, `tsc --noEmit` and `eslint src` were clean, and Playwright passed all 15 chromium tests, on the same day. A local security penetration test passed 52 of 52 checks, recorded in `docs/SECURITY_PENTEST.md`.
+- Records, renewals, Change Motor, deletes with undo, edits, certificates, summaries, batch printing, exports: covered by the backend test suite (258 collected, 249 test functions in 25 files) and live click-through. The backend suite ran on December 20, 2026: 258 of 258 passed, using the longer wall-clock limits for slower machines. `npm audit --omit=dev` found 0 vulnerabilities. The frontend suite passed 53 tests in 12 files, `tsc --noEmit` and `eslint src` were clean, and `npm run build` passed, on the same day. Playwright passed all 15 chromium tests on December 12, 2026. A local security penetration test passed 52 of 52 checks, recorded in `docs/SECURITY_PENTEST.md`.
 - LAN sync: signed discovery and pulls verified end to end, including replay, stale, wrong-secret, and wrong-address refusals. Two real engines on one isolated network segment (no internet at all) discovered each other, auto-paired, and exchanged records in one cycle in both directions, also when one of them advertised a wrong network-card address. The two packaged AppImage builds (0.82.14, built December 5, 2026) were run the same way on that segment with no route off it: they paired in about 2 seconds, both Connections cards showed the other computer, both Test computers now reports said "Connected and trusted", both showed the same cluster fingerprint, and a record created on one arrived on the other in about 2 seconds.
 - Updates: check, background prepare, three install preferences, signature verification; the Rust side is `cargo check`-clean.
 - Both themes fully styled, tooltips and popovers verified against every window edge, no page overflow.
@@ -277,14 +277,14 @@ Before handing a build to the office:
 
 1. **Windows-only packaging.** The document pipeline uses Microsoft Word; the Linux environment used for development cannot produce print-ready PDFs. Build installers on Windows (`npm run tauri build`). On Linux the same app is packaged as a single-file AppImage with no install (`npm run build:linux`, see `docs/TESTING_ON_LINUX.md`); it prints through the system print dialog instead of Word.
 2. **Version lockstep.** `tauri.conf.json`, `Cargo.toml`, and `APP_VERSION` must match (see `RELEASE.md`).
-3. **Updater endpoint.** Releases must be published to the official GitHub releases page with valid minisign signatures, or update checks fail by design. The tag push does this; verify the release page shows `latest.json` before telling the office to check for updates.
+3. **Updater endpoint.** Releases must be published to the official GitHub releases page with valid minisign signatures, or update checks fail by design. Running the release steps does this; verify the release page shows `latest.json` before telling the office to check for updates.
 4. **Office network.** UDP broadcast must be allowed on the office router for discovery; machines find each other only on the same subnet and need no internet connection. A Wi-Fi guest network or a router's "client isolation" setting blocks computer-to-computer traffic and must be off.
 5. **First-run account.** Create the real office account on first launch of the packaged build; signup closes permanently after that.
 6. **Windows acceptance.** Run `docs/WINDOWS_UAT.md` on the office hardware. It covers clean install, upgrade, Word PDF output, firewall, ACLs, lockout, sync, restore, and update rollback checks, and it is the sign-off document for the deployment.
 
 ## Releasing
 
-Releases are automatic. Push to `main` and `release.yml` bumps the version in `.github/version.txt`, stamps it into the app, tags the commit, builds the signed installer, and publishes the GitHub Release with the `latest.json` the updater consumes. No version editing, no tag commands. MINOR/MAJOR jumps are a one-line edit to `.github/version.txt`. Full details, the artifact list, and the troubleshooting table live in [RELEASE.md](RELEASE.md).
+Releases are manual. There are no GitHub Actions workflows. Bump the version in the four version files, add the release notes to [CHANGELOG.md](CHANGELOG.md), build the signed installers, make `latest.json`, then publish the GitHub Release with the notes from `CHANGELOG.md`. Full steps, the artifact list, and the troubleshooting table live in [RELEASE.md](RELEASE.md).
 
 ## Troubleshooting
 

@@ -26,6 +26,10 @@ backend/exports/
 frontend/playwright-report/
 frontend/test-results/
 
+# Local release staging (installers, manifest, copied release notes)
+release-assets/
+release-notes.md
+
 # Coverage artifact
 .coverage
 manual_assets/make_algorithm_handout.py

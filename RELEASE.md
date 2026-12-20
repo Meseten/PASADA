@@ -1,6 +1,6 @@
 # Releasing PASADA
 
-*Current version: 0.82.20 (December 12, 2026). The version record and the
+*Current version: 0.82.21 (December 20, 2026). The version record and the
 software counts are listed in `CURRENT_STATE.md` in the repository root.*
 
 **Upgrade the whole office together.** 0.82.16 changed the sync wire format:
@@ -25,19 +25,15 @@ document pipeline only works on Windows, so nothing on the Linux machine is
 exercised by the Linux job beyond packaging; that is fine because both jobs
 ship the same signed Python sidecar built by the same spec.
 
-There are two ways to get a release out:
+Releases are made by hand with the steps below. There are no GitHub Actions
+workflows. Run the checks on the machine where you build, bump the four version
+files, write the release notes in `CHANGELOG.md`, build the signed artifacts,
+make `latest.json`, then publish the GitHub Release with those notes.
 
-1. **CI (both platforms):** push to `main`. `release.yml` runs five jobs:
-   `verify` (lint, typecheck, vitest, next build, pytest, Playwright, and the
-   version guard), `prepare` (bump, stamp all four version fields, tag),
-   `release-windows` (signed NSIS/MSI), `release-linux` (signed AppImage and
-   AppImage updater bundle), and `publish` (one `latest.json` covering both
-   platforms, then the GitHub Release). This is the routine path.
-2. **By hand:** when CI is unavailable or you need a specific build, the steps
-   below are what CI runs, in the same order.
-
-Either way the in-app updater reads the same endpoint, so the manual path must
-produce byte-identical artifacts to CI's.
+Every release must have a description. The notes live in `CHANGELOG.md` under
+the released version, with three headings: **New**, **Changed**, and **Fixed**.
+The helper `frontend/scripts/release-notes.mjs` reads that section and refuses
+to print an empty or missing one.
 
 That endpoint is
 `https://github.com/Meseten/PASADA/releases/latest/download/latest.json`, so a
@@ -59,9 +55,11 @@ other OS just says "up to date" forever.
 
 ## 1. Bump the version
 
-(Skip this on the CI path — it stamps the version for you.) Four places must
-agree. Pick the next version by hand (PATCH for fixes, MINOR for features,
-MAJOR for breaking changes):
+Run the checks first: `npx eslint src`, `npx tsc --noEmit`, `npx vitest run`,
+`npm run build` in `frontend/`, and `python -m pytest -q` in `backend/`.
+
+Four places must agree. Pick the next version by hand (PATCH for fixes, MINOR
+for features, MAJOR for breaking changes):
 
 | File | Field |
 |------|-------|
@@ -72,8 +70,16 @@ MAJOR for breaking changes):
 
 The installer filename, the About page, and the update manifest all read these
 values; a mismatch makes the updater consider the new build "already
-installed". `npm run check:versions` (CI: the `verify` job and again after
-stamping) fails when the four disagree.
+installed". `npm run check:versions` fails when the four disagree.
+
+Then write the release notes. Rename `## Unreleased` in `CHANGELOG.md` to
+`## v<version>` (for example `## v0.82.22`), keep the **New**, **Changed**, and
+**Fixed** headings, and add a fresh `## Unreleased` section above it. Check the
+section with:
+
+```bash
+node frontend/scripts/release-notes.mjs "$VERSION"
+```
 
 ## 2. Build the Python sidecar (ONEDIR folder)
 
@@ -103,9 +109,7 @@ packaging bug.
 
 ONEDIR is deliberate. The earlier onefile build self-extracted roughly 106 MB
 into a temporary folder on every launch, which measured as the dominant part of
-cold boot on the office machine; a folder unpacks once at install time. CI uses
-this same spec and the same copy step (`.github/workflows/release.yml`, "Build
-Python Backend (onedir)"), so the manual path and CI produce the same layout.
+cold boot on the office machine; a folder unpacks once at install time.
 
 ## 3. Build and sign the Tauri app
 
@@ -172,8 +176,7 @@ new installer.
 ## 4. Generate `latest.json`
 
 Collect every signed asset from both platforms into one folder and let the
-shared script build the manifest. CI uses this exact command, so a manual
-release cannot drift from CI's.
+shared script build the manifest.
 
 ```bash
 mkdir -p release-assets
@@ -193,14 +196,18 @@ checked. The download URLs must match the release tag **exactly**
 
 ## 5. Publish the GitHub Release
 
-Upload the installers, their `.sig` files, **and** `latest.json` to a release
-tagged `v<version>`. With the GitHub CLI:
+Upload the installers, their `.sig` files, `latest.json`, **and** the release
+notes to a release tagged `v<version>`. With the GitHub CLI:
 
 ```bash
-gh release create "v$VERSION" --title "PASADA v$VERSION" release-assets/*
+node frontend/scripts/release-notes.mjs "$VERSION" > release-notes.md
+gh release create "v$VERSION" --title "PASADA v$VERSION" \
+  --notes-file release-notes.md release-assets/*
 ```
 
-or by hand: GitHub → releases → Draft a new release → attach the files.
+or by hand: GitHub → releases → Draft a new release → attach the files and
+paste the output of `release-notes.mjs` into the description. The release
+description must say what is new, what changed, and what was fixed.
 
 **Upload each file exactly once.** Re-uploading `latest.json` over an existing
 asset fails with `update-a-release-asset ... Not Found` (hit in v0.82.3); if
@@ -267,10 +274,9 @@ ISO/IEC 25010 release view and sign-off block, is `docs/WINDOWS_UAT.md`.
 4. **WebView2.** The default `downloadBootstrapper` needs internet during
    install. If any office PC is offline, switch to `offlineInstaller` and
    accept an installer roughly 150 MB larger.
-5. **Packaged smoke.** The `release-windows` job installs the NSIS setup
-   silently, launches the installed app and waits for `/health`. It is marked
-   non-blocking, so read its log after every tag. A skipped or failed smoke
-   means the build must be installed by hand before it goes to the office.
+5. **Packaged smoke.** Install the NSIS setup on a test PC, launch the app,
+   and confirm `/health` answers. No automated runner does this now, so the
+   build must be installed and started on Windows before it goes to the office.
 6. **Update once by hand.** Install the previous release, save a record, let
    Settings > App Updates install the new one, then confirm the new version,
    the saved record and the backend all survive. This is the only check that

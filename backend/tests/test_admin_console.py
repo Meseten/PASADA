@@ -254,6 +254,73 @@ def test_template_upload_roundtrip_and_rejection(client):
     assert open(installed, "rb").read() == before
 
 
+
+def test_uploaded_templates_are_used_by_both_generators(client):
+    """Regression: an uploaded template must be the file the generator reads.
+
+    Uploads are written to the data folder, but the generator used to load
+    only the packaged copy, so a new upload changed nothing on the printed
+    certificate or on the Word and PDF TODA summary.
+    """
+    admin = _token(client)
+
+    # Certificate: upload a template with a marker that the bundled copy
+    # does not have, then generate and look for that marker in the output.
+    cert = Document()
+    cert.add_paragraph("UPLOADED CERT MARKER [SBN_NO] [NAME]")
+    cert_buf = io.BytesIO()
+    cert.save(cert_buf)
+    cert_buf.seek(0)
+    up = client.post("/admin/templates/certificate", headers=admin,
+                     files={"file": ("template.docx", cert_buf, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")})
+    assert up.status_code == 200, up.text
+
+    cert_data = {
+        "sbn_no": "TST-001-26", "operator_name": "JUAN DELA CRUZ",
+        "address": "BRGY. TEST", "motor_no": "M123", "chassis_no": "C123",
+        "make": "HONDA", "plate_no": "ABC123", "route": "TESTLINE",
+        "driving_route": "MAIN", "issue_date": None, "valid_until": None,
+    }
+    cert_path, _ = main.generate_certificate(cert_data, {"committee_chair": "TEST CHAIR"}, return_format="docx")
+    cert_text = "\n".join(p.text for p in Document(cert_path).paragraphs)
+    assert "UPLOADED CERT MARKER" in cert_text
+    assert "TST-001-26" in cert_text and "JUAN DELA CRUZ" in cert_text
+
+    # TODA summary: upload a template with its own heading and marker row.
+    summary = Document()
+    summary.add_paragraph("UPLOADED SUMMARY HEADER [AS_OF_DATE] TOTAL [GRAND_TOTAL]")
+    table = summary.add_table(rows=2, cols=4)
+    for cell, token in zip(table.rows[0].cells, ("#", "TODA", "MEMBERS", "RENEWED")):
+        cell.text = token
+    for cell, token in zip(table.rows[1].cells, ("[ROW_NO]", "[ROUTE_NAME]", "[ROUTE_TOTAL]", "[ROUTE_RENEWED]")):
+        cell.text = token
+    summary_buf = io.BytesIO()
+    summary.save(summary_buf)
+    summary_buf.seek(0)
+    up2 = client.post("/admin/templates/toda_summary", headers=admin,
+                      files={"file": ("dashboard_template.docx", summary_buf, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")})
+    assert up2.status_code == 200, up2.text
+
+    payload = {
+        "as_of_date": "DECEMBER 20, 2026", "year": 2026,
+        "rows": [{"route": "ALPHA", "total": 10, "renewed": 4}],
+        "grand_total": 10, "grand_renewed": 4,
+    }
+    sum_path, _ = main.generate_toda_summary(payload, {"committee_chair": "TEST CHAIR"}, return_format="docx")
+    sum_doc = Document(sum_path)
+    sum_text = "\n".join(p.text for p in sum_doc.paragraphs)
+    assert "UPLOADED SUMMARY HEADER" in sum_text
+    cells = [c.text for row in sum_doc.tables[0].rows for c in row.cells]
+    assert "ALPHA" in cells and "10" in cells and "4" in cells
+    assert not any("[" in c and "ROUTE" in c for c in cells)
+
+    # Put the scratch folder back to no uploads so later tests keep defaults.
+    for name in ("template.docx", "dashboard_template.docx"):
+        p = os.path.join(main.TEMPLATE_DIR, name)
+        if os.path.exists(p):
+            os.remove(p)
+
+
 def test_log_routes_filter_is_toda_only(client):
     # The logs page filter must offer TODA lines, never SYSTEM/ALL noise.
     db = TestingSessionLocal()

@@ -23,9 +23,8 @@ happened. The repository contains an internal mapping, not a certificate.
 What can be said truthfully today:
 
 - The internal quality mapping is complete and current.
-- The Linux verification gate is green on this machine. The GitHub Actions
-  run of December 11, 2026 failed one backend test on a clock mismatch, now
-  fixed; the next push re-runs the whole gate.
+- The Linux verification gate is green on this machine. Releases are manual
+  now; run the checks listed in `RELEASE.md` before each release.
 - A local security penetration test passed all 50 checks after the findings
   were fixed.
 - The Windows acceptance script is prepared but has not been executed.
@@ -38,7 +37,7 @@ What can be said truthfully today:
 | Area | Evidence | Current state |
 | :--- | :--- | :--- |
 | Requirements and behavior | `AUDIT.md`, `CURRENT_STATE.md`, `docs/TESTING_AUDIT.md`, `docs/ISO25010_COMPLIANCE.md` | Available |
-| Functional tests | Backend pytest suite, 257 collected tests | 257 passed on December 12, 2026 with the release limits |
+| Functional tests | Backend pytest suite, 258 collected tests | 258 passed on December 20, 2026 with the release limits |
 | Frontend tests | Vitest, 53 tests in 12 files | 53 passed |
 | Browser flows | Playwright chromium, 15 tests | 15 passed on December 11, 2026 |
 | Security test | `docs/SECURITY_PENTEST.md`, `backend/tests/live_security_pentest.py` | 52 of 52 checks passed, including encrypted sync payload and loopback-only API |

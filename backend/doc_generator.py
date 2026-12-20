@@ -28,6 +28,36 @@ def get_resource_path(relative_path):
         base_path = os.path.abspath(os.path.dirname(__file__))
     return os.path.join(base_path, relative_path)
 
+def resolve_template_path(template_path):
+    """Return the template file that should be used for this run.
+
+    The Admin Console uploads a replacement into BASE_DIR (the data folder)
+    under the canonical filename. That copy must win over the one shipped
+    inside the app, so an amendment takes effect on the next print or
+    download without a reinstall. The bundled copy is only the fallback.
+    """
+    if os.path.isabs(template_path):
+        return template_path
+    uploaded = os.path.join(BASE_DIR, template_path)
+    if os.path.exists(uploaded):
+        return uploaded
+    return get_resource_path(template_path)
+
+def replace_in_headers_and_footers(doc, mapping):
+    for section in doc.sections:
+        for part in (section.header, section.footer,
+                     section.first_page_header, section.first_page_footer,
+                     section.even_page_header, section.even_page_footer):
+            if part is None:
+                continue
+            for paragraph in part.paragraphs:
+                replace_text_in_paragraph(paragraph, mapping)
+            for table in part.tables:
+                for row in table.rows:
+                    for cell in row.cells:
+                        for paragraph in cell.paragraphs:
+                            replace_text_in_paragraph(paragraph, mapping)
+
 def replace_text_in_paragraph(paragraph, mapping):
     full_text = paragraph.text
     found_keys = [k for k in mapping.keys() if k in full_text]
@@ -75,7 +105,7 @@ def generate_certificate(data: dict, settings: dict, template_path: str = "templ
     if not os.path.exists(out_path):
         os.makedirs(out_path, exist_ok=True)
 
-    actual_template_path = get_resource_path(template_path)
+    actual_template_path = resolve_template_path(template_path)
     
     try:
         doc = Document(actual_template_path)
@@ -122,6 +152,8 @@ def generate_certificate(data: dict, settings: dict, template_path: str = "templ
                 for paragraph in cell.paragraphs:
                     replace_text_in_paragraph(paragraph, replacements)
 
+    replace_in_headers_and_footers(doc, replacements)
+
     # --- Vehicle table: template is the source of truth ---------------------
     # Ang laki ng hanay (Motor/Chassis/Make | Plate/Route), ang tab ng bawat
     # label, at ang font size ng bawat value (11pt, Route 11.5pt bold) ay
@@ -153,6 +185,13 @@ def generate_certificate(data: dict, settings: dict, template_path: str = "templ
         return docx_path, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
     pdf_path = os.path.abspath(os.path.join(out_path, f"MTOP_{safe_name}.pdf"))
+    # Remove any PDF from an earlier run first: a failed conversion must not
+    # hand back an old file that still shows the previous template or data.
+    if os.path.exists(pdf_path):
+        try:
+            os.remove(pdf_path)
+        except OSError:
+            pass
     
     try:
         if platform.system() == "Windows":
@@ -200,7 +239,7 @@ def generate_toda_summary(summary: dict, settings: dict, template_path: str = "d
     if not os.path.exists(out_path):
         os.makedirs(out_path, exist_ok=True)
 
-    actual_template_path = get_resource_path(template_path)
+    actual_template_path = resolve_template_path(template_path)
     
     try:
         doc = Document(actual_template_path)
@@ -273,6 +312,8 @@ def generate_toda_summary(summary: dict, settings: dict, template_path: str = "d
                 for paragraph in cell.paragraphs:
                     replace_text_in_paragraph(paragraph, header_replacements)
 
+    replace_in_headers_and_footers(doc, header_replacements)
+
     base_filename = f"TOTAL RENEWAL {year}"
     docx_path = os.path.abspath(os.path.join(out_path, f"{base_filename}.docx"))
     doc.save(docx_path)
@@ -281,6 +322,13 @@ def generate_toda_summary(summary: dict, settings: dict, template_path: str = "d
         return docx_path, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
     pdf_path = os.path.abspath(os.path.join(out_path, f"{base_filename}.pdf"))
+    # Remove any PDF from an earlier run first, so a failed conversion never
+    # returns a stale document from the previous template or dataset.
+    if os.path.exists(pdf_path):
+        try:
+            os.remove(pdf_path)
+        except OSError:
+            pass
     
     # PDF Conversion fallback matching MTOP
     try:

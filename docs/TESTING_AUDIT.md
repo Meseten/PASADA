@@ -1,5 +1,10 @@
 # PASADA — Testing Audit
 
+*Note: the GitHub Actions workflow was removed on December 20, 2026. Releases
+are manual now; see `RELEASE.md`. Rows below that name `release.yml` are kept as
+historical records. Current suite: 258 collected tests, 249 test functions, in
+25 files; the December 20, 2026 run passed 258 of 258.*
+
 **Date executed:** November 21, 2026
 **Environment:** Linux development machine; backend Python 3.12 in `pasada/backend/venv`,
 frontend Node 22.23.4 with vitest 4.1.12; isolated `PASADA_DATA_DIR` under `/tmp` for

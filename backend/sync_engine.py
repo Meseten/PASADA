@@ -1874,6 +1874,16 @@ def sync_with_peers():
                                         else:
                                             setattr(existing, key, value)
                         db.commit()
+                        # Peer rows landed in this database: drop the short-lived
+                        # dashboard and summary caches so the next screen read
+                        # shows them without waiting for the cache timer.
+                        try:
+                            main_mod = __import__("sys").modules.get("main")
+                            if main_mod is not None:
+                                main_mod.clear_api_caches()
+                                main_mod.invalidate_ml_cache()
+                        except Exception:
+                            pass
                 except Exception as e:
                     # A bad record from one peer must not kill the loop or the
                     # whole cycle: log it and count the miss. The crash log is

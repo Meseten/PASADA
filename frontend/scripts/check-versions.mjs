@@ -4,7 +4,7 @@
 // The updater compares the installed version against latest.json. If the
 // installer says 0.83.1 and the manifest says 0.83.0, every office machine is
 // told it is already current and never updates. That silent mismatch is what
-// this guard exists to prevent, so it runs in CI before anything is built.
+// this guard exists to prevent, so run it before anything is built.
 //
 // frontend/package.json is deliberately NOT part of the check: it is the
 // private workspace package, not the shipped app.

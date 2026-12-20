@@ -85,16 +85,16 @@ Re-evaluation against the complete ISO/IEC 25010:2023 characteristic set, coveri
 
 ## Evaluation method and measured baseline
 
-Every grade below is grounded in the codebase itself (code, tests, CI workflow) plus live verification on an isolated scratch deployment (separate data directory, port 43889) so the office installation was never touched. The measured baseline of the codebase at evaluation time:
+Every grade below is grounded in the codebase itself (code, tests, release steps) plus live verification on an isolated scratch deployment (separate data directory, port 43889) so the office installation was never touched. The measured baseline of the codebase at evaluation time:
 
 | Metric | Value |
 | :--- | :--- |
 | Backend production code | 8,939 lines of Python across 8 modules (`main.py` 5,860; `sync_engine.py` 1,946; `doc_generator.py` 322; `ml_engine.py` 301; `database.py` 295; `backup_crypto.py` 77; `extractor.py` 74; `route_seed_data.py` 64) |
-| Backend test code | 25 test files, **248 test functions (257 collected)** across endpoints, sync security, business logic, backup, migration, pairing, performance, and the inactive export; the two timing budgets remain machine-speed limits |
+| Backend test code | 25 test files, **249 test functions (258 collected)** across endpoints, sync security, business logic, backup, migration, pairing, performance, and the inactive export; the two timing budgets remain machine-speed limits |
 | Frontend code | 12,750 lines of TypeScript/TSX (`find frontend/src -name '*.ts' -o -name '*.tsx' | xargs wc -l`); vitest **53/53** (incl. 3 pinning the Change-Motor auto-date toggle default OFF); `tsc --noEmit` clean; `next build` clean |
 | Rust shell | `cargo check` clean (11m 39s); Tauri v2 updater with minisign verification |
-| CI | `.github/workflows/release.yml`: every push to `main` bumps the patch version, then `verify` (lint, typecheck, vitest, build, pytest, Playwright, version guard), `prepare` (stamp all four version fields, tag), `release-windows` (signed MSI + NSIS), `release-linux` (signed AppImage + `.AppImage.tar.gz`), and `publish` (one `latest.json` requiring both platforms, then the GitHub Release) run on GitHub-hosted runners with Python 3.12, Node 22 and Rust stable |
-| Version lockstep | 0.82.20 identical in `tauri.conf.json`, `Cargo.toml`, `APP_VERSION` in `settings/page.tsx`, and `.github/version.txt` |
+| Release process | Manual steps in `RELEASE.md`, no GitHub Actions workflows: bump the four version files, write the release notes in `CHANGELOG.md` (New, Changed, Fixed), run the local checks, build the signed Windows and Linux artifacts, build one `latest.json` requiring both platforms, then publish the GitHub Release with notes from `frontend/scripts/release-notes.mjs` |
+| Version lockstep | 0.82.21 identical in `tauri.conf.json`, `Cargo.toml`, `APP_VERSION` in `settings/page.tsx`, and `.github/version.txt` |
 | Live data scale | 6,137 production records exercised through the real UI |
 | Audit history | 5 documented hardening/verification passes (`AUDIT.md`) with live re-verification each time |
 
@@ -211,12 +211,12 @@ Every grade below is grounded in the codebase itself (code, tests, CI workflow) 
 
 These are recorded in `docs/THREAT_MODEL.md` with their failure modes. The earlier gap where a RAM-only lockout was reset by a restart remains **closed in code**: the active lock is mirrored to SQLite and re-read on boot, pinned by a dedicated regression test.
 
-**Notes.** CI produces a signed, downloadable installer on every commit to `main` (`.github/workflows/build.yml` now passes `TAURI_SIGNING_PRIVATE_KEY`/`_PASSWORD` to the Tauri build, so the updater `.zip` + `.sig` pairs are produced in the pipeline, not only at release time). Both build and release workflows fail in seconds — before the multi-minute compile — when the signing secrets are missing or empty, with an error message that says exactly what to paste. Account names broadcast on the LAN are display-only and grant nothing.
+**Notes.** Releases are built by hand from `RELEASE.md`, with `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` set before the Tauri build, so the updater `.sig` files are always produced. There are no GitHub Actions workflows now. Account names broadcast on the LAN are display-only and grant nothing.
 
 **What to improve**
 1. ~~Persist the lockout counter~~ **Done** after this evaluation: `login_lockouts` SQLite mirror, re-read on boot, test-pinned.
 2. ~~Automate cluster-secret distribution for new machines~~ **Accepted as manual by design** (see Remarks): the file-copy ritual *is* the trust anchor in an air-gapped office; automating it would trade a stronger guarantee (physical transfer) for a weaker one (network bootstrap an interloper could race). The safer-machine flow — copy from admin, restart, confirm signed peers by name — is documented in `docs/THREAT_MODEL.md`.
-3. ~~Add a minisign step to the GitHub Actions workflow~~ **Done**: the push-build now signs updater artifacts with the repo's minisign secrets.
+3. ~~Add a minisign step to the GitHub Actions workflow~~ **Done**: the Tauri build signs updater artifacts with the office minisign key. Releases are manual now.
 
 ## 12. Reliability — Grade: 10/10
 *Degree to which a system performs specified functions under specified conditions for a specified period of time.*
@@ -253,12 +253,12 @@ These are recorded in `docs/THREAT_MODEL.md` with their failure modes. The earli
 | Metric | Value | Source |
 | :--- | :--- | :--- |
 | Test-to-code ratio (backend) | 6,914 test lines / 8,939 production lines ≈ 0.77 | `backend/` |
-| Test distribution | 25 backend files (248 test functions, 257 collected) + 12 frontend files (53 tests) | `backend/tests/`, `frontend/src/` |
+| Test distribution | 25 backend files (249 test functions, 258 collected) + 12 frontend files (53 tests) | `backend/tests/`, `frontend/src/` |
 | Coverage (statement, measured Sept 27 2026 via `pytest --cov`) | **50%** backend-wide; the security-critical modules lead: `test_sync_security.py` 100%, `database.py` 94%, endpoint tests 98%; the uncovered weight sits in Windows-only document/Excel generation (`doc_generator.py` 8%, `extractor.py` 12%) and the export/report endpoints of `main.py` (42%) | measured with `pytest tests/ --cov` |
 | Order independence | per-module DB fixtures installed in fixtures, not import time — suite passes in any order | `backend/tests/` |
 | Regression-pinning style | every client-reported defect became a named test (`test_suffix_drift_edit_is_not_renewal`, `test_computer_name_never_defaults_to_hostname`, …) | `test_api_endpoints.py`, `test_sync_security.py` |
-| CI build | reproducible Windows build on every push to `main`; 20 PyInstaller hidden imports pinned explicitly with rationale comment | `.github/workflows/release.yml` |
-| Version lockstep | 0.82.20 across 4 files, verified by `npm run check:versions` | `RELEASE.md` list |
+| Release build | manual release steps with a signed Windows and Linux build; 20 PyInstaller hidden imports pinned explicitly with rationale comment | `RELEASE.md` |
+| Version lockstep | 0.82.21 across 4 files, verified by `npm run check:versions` | `RELEASE.md` list |
 | Modification track record | 5 audit passes landed security, updater, UX, naming, and dropdown changes with zero regressions | `AUDIT.md` sections 2–5 |
 | Analyzability | crash log (`PASADA_CRASH_LOG.txt`) + audit log + deliberate-decision comments (weekday KPI revert, CORS rationale, name-not-trust rule) | `backend/main.py` |
 
@@ -270,13 +270,13 @@ These are recorded in `docs/THREAT_MODEL.md` with their failure modes. The earli
 
 **Ticket privacy (December 8, 2026).** A non-Admin ticket list is now forced to the caller's own filings even when `mine` is omitted. Admins still see the whole queue because approval requires it. Pinned by `test_clerk_cannot_read_another_persons_requests`.
 
-**Notes.** `main.py` at 5,860 lines is the one file pulling its weight reluctantly; it is well-commented but is the natural next extraction candidate (endpoints vs. sync vs. background tasks). The CI workflow's PyInstaller flags carry an explicit comment about the `multipart`/`python_multipart` rename — exactly the kind of tribal knowledge that belongs in-repo.
+**Notes.** `main.py` at 5,860 lines is the one file pulling its weight reluctantly; it is well-commented but is the natural next extraction candidate (endpoints vs. sync vs. background tasks). The PyInstaller spec carries an explicit comment about the `multipart`/`python_multipart` rename — exactly the kind of tribal knowledge that belongs in-repo.
 
 **What to improve**
 1. ~~Remove `backend/venv/` from the git index~~ **Done**: untracked from the index, `venv/` gitignore now effective, `.coverage` artifact also untracked and ignored. Repo index dropped by ~457 MB / 18k files (history rewrite to shrink old clones is optional and destructive, deliberately not done).
 2. ~~Add coverage reporting (`pytest --cov`)~~ **Done**: 50% statements, recorded in the metrics table; the follow-up is lifting `main.py`'s export/report endpoints, since the other big gaps need a Windows runner.
 3. Extract sync and background-task code from `main.py` into modules as it grows, keeping `main.py` as the wiring layer.
-4. Add a workflow step running the backend pytest suite in CI so the downloadable builds are always built from a green-tested commit.
+4. Run the backend pytest suite before every manual release so the builds are always made from a green-tested commit (listed in `RELEASE.md`).
 
 ## 14. Flexibility (Portability) — Grade: 10/10
 *Degree to which a system can be transferred from one hardware, software or operational environment to another.*
@@ -285,14 +285,14 @@ These are recorded in `docs/THREAT_MODEL.md` with their failure modes. The earli
 
 | Metric | Value | Source |
 | :--- | :--- | :--- |
-| End-user install burden | zero: PyInstaller sidecar embedded in the Tauri installer; no Python, no DB setup, no env vars | `tauri.conf.json`, CI build |
+| End-user install burden | zero: PyInstaller sidecar embedded in the Tauri installer; no Python, no DB setup, no env vars | `tauri.conf.json`, release build |
 | Data location portability | `platformdirs` per-OS resolution for data, backups, crash logs | `backend/database.py` |
 | Environment overrides | `PASADA_API_HOST`, `XDG_DATA_HOME` redirect for dev/test | `backend/main.py` |
 | Cross-OS development | full dev/test cycle runs on Linux; packaged target is Windows (Word dependency documented) | `docs/TESTING_ON_LINUX.md`, `docs/WINDOWS_UAT.md` |
-| CI portability proof | `windows-latest` build green on every push to `main`, signed installers published as GitHub Release assets | `.github/workflows/release.yml` |
+| Release portability proof | manual signed Windows and Linux builds published as GitHub Release assets with one `latest.json` | `RELEASE.md` |
 | Adding an office computer | zero-config install + first-run account; cluster secret shared by copying the data directory or `cluster_secret.key` (manual by design) | `docs/THREAT_MODEL.md` |
 
-**Explanation.** The portability story is unusually clean for a government-office desktop app: the entire backend ships as one windowless executable inside the installer, every persisted path resolves per-OS through `platformdirs`, and the two environment knobs (API host, data dir) are enough to develop on Linux and deploy on Windows from the same codebase. CI building real Windows installers on every commit turns installability from a claim into a repeatable artifact.
+**Explanation.** The portability story is unusually clean for a government-office desktop app: the entire backend ships as one windowless executable inside the installer, every persisted path resolves per-OS through `platformdirs`, and the two environment knobs (API host, data dir) are enough to develop on Linux and deploy on Windows from the same codebase. The release steps build the real Windows and Linux installers from the same source tree.
 
 **Remarks.** The one manual step that used to hold this grade down (sharing the cluster secret) is the security boundary by design, not a defect: automating it would trade physical transfer — the stronger guarantee in an air-gapped office — for a network bootstrap an interloper could race. The step is now documented as a verified ritual (`docs/THREAT_MODEL.md`, `docs/SYNC_PROTOCOL.md`), the first sync only proceeds after a successful signed pull, and a wrong or missing secret fails loudly instead of silently. Only Windows is a packaged target — correct for the deployment context, and the Linux dev path is live should a port ever be requested.
 
@@ -359,15 +359,15 @@ These are recorded in `docs/THREAT_MODEL.md` with their failure modes. The earli
 | Performance Efficiency | **10** | none | 6,137 records live + 50,000-record scale test green: cold 8-10s once, warm < 0.5s, thresholds pinned in CI |
 | Compatibility | **10** | none | signed cross-machine sync verified live; protocol-version gate + wire-format doc added; 20 sync/protocol refusal tests |
 | Interaction Capability | **10** | none | 208+ tooltips measured with zero pokes; 44px standard; toggle default test-pinned; screen-reader ritual documented for the office's quarterly run |
-| Reliability | **10** | none | 257 collected backend tests (the two timing budgets remain machine-speed limits), 257/257 passed on December 12, 2026; 53/53 frontend tests on December 11, 2026; 15 chromium browser tests in 4 spec files, all passed on December 11, 2026; backup archives (plain and encrypted) proven restorable with 30-day retention; live fault injection stayed graceful; daily DB quick_check |
+| Reliability | **10** | none | 258 collected backend tests (the two timing budgets remain machine-speed limits), 258/258 passed on December 20, 2026; 53/53 frontend tests on December 20, 2026; 15 chromium browser tests in 4 spec files, all passed on December 11, 2026; backup archives (plain and encrypted) proven restorable with 30-day retention; live fault injection stayed graceful; daily DB quick_check |
 | Security | **10** | none | Encrypted sync payload, loopback-only API, HMAC + replay caches + persistent lockout, all live-verified; endpoint-compromise and discovery residuals recorded in `THREAT_MODEL.md` |
 | Maintainability | **10** | none | 7 clean modification passes; CI green per commit with fail-fast signing check; 50% coverage measured with the residual gap accounted for; export auth pinned; venv scrubbed from history |
-| Flexibility | **10** | none | zero-config install + CI-built artifacts; secret sharing manual **by design** with documented verified ritual and tested restore path |
+| Flexibility | **10** | none | zero-config install + signed release artifacts; secret sharing manual **by design** with documented verified ritual and tested restore path |
 | Safety | **10** | none | reversibility everywhere; idle-gated installs; deletes prune pending batch prints so a merged PDF never carries a deleted record |
 | **Overall** | **10 / 10** | — | compliant with ISO/IEC 25010:2023 for its deployment context; zero open blocking issues; every gap closed in code and test-pinned or accepted with documented rationale and compensating controls |
 
 **Interpretation of the overall grade.** Every gap that could be closed in code has been closed and test-pinned: the 50k scale ceiling (§8), the discovery protocol-version gate (§9), the auto-date toggle default OFF (§10/§15), export-endpoint auth (§13), the restart-persistent lockout (§11), loud import validation (§15), the backup-restore drill and 30-day retention (§12), delete-vs-batch-print pruning (§16), the AES-256-GCM sync envelope, the loopback-only API surface, and the five-minute idle lock. The remaining items are endpoint or external dependencies: a compromised signed-in computer, readable discovery metadata, manual key transfer, Authenticode, Windows acceptance evidence, and an independent audit. Each is recorded in `THREAT_MODEL.md` with its failure mode. Adding TLS on top would not close the endpoint-compromise case, so the application-layer envelope and loopback gate are the controls that match this peer-to-peer deployment.
 
-**Deployment readiness:** YES, with the conditions documented in `README.md`, section "Packaging and deployment readiness" (Windows-only packaging, version lockstep, signed releases, UDP broadcast allowance, first-run account creation). CI produces downloadable signed Windows installers on every commit to `main`, and the release pipeline (`release.yml`, triggered by a `v*` tag) publishes the signed `latest.json` the updater consumes — the one-time v0.82.1 tag push completes the chain.
+**Deployment readiness:** YES, with the conditions documented in `README.md`, section "Packaging and deployment readiness" (Windows-only packaging, version lockstep, signed releases, UDP broadcast allowance, first-run account creation). Releases are manual now: the steps in `RELEASE.md` build the signed Windows and Linux installers, write the release notes from `CHANGELOG.md`, and publish the signed `latest.json` the updater consumes.
 
 Renewal-detection root cause, for future maintainers: the list endpoint displays a derived SBN (base + issue-year suffix), but the update endpoint compared raw strings against the stored value — so any display/stored drift fired the renewal branch on every edit. The fix compares the user's edit against `original_sbn_no` (what the modal showed on open), sent by the frontend with every update.

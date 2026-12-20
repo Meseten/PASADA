@@ -393,7 +393,7 @@ export default function AdminConsole() {
       const res = await fetchWithAuth(`${API_URL}/admin/templates/${key}`, { method: "POST", body: form });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        showToast(`${data.template} uploaded and checked.`, "success");
+        showToast(`${data.template} uploaded and checked. The next print and download use it now.`, "success");
         const list = await fetchWithAuth(`${API_URL}/admin/templates`);
         if (list.ok) setTemplates(await list.json());
       } else {
@@ -763,6 +763,11 @@ export default function AdminConsole() {
                     <p className="text-xs text-muted-foreground font-medium">{t.desc}</p>
                     <p className="text-xs font-bold text-muted-foreground">
                       {info && info.installed ? `Installed: ${info.filename} (${fmtBytes(info.size)}), ${fmtWhen(info.modified)}` : "Checking…"}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {t.key === "certificate"
+                        ? "Must keep the placeholders [SBN_NO] and [NAME]."
+                        : "Must keep [ROUTE_NAME] and [GRAND_TOTAL] (or [TOTAL_TODA])."}
                     </p>
                     <input ref={t.ref} type="file" accept=".docx" className="hidden"
                       onChange={(e) => { const f = e.target.files?.[0]; if (f) handleTemplateUpload(t.key, f); e.target.value = ""; }} />
