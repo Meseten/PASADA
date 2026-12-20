@@ -14,6 +14,14 @@ notes to `## v<version>` for the GitHub Release and leaves a fresh empty
 
 ### New
 
+### Changed
+
+### Fixed
+
+## v0.82.24
+
+### New
+
 - Automatic GitHub Actions release is back. A push to `main` runs the tests,
   bumps the patch version, cuts the release notes, builds the signed Windows
   and Linux packages, and publishes the GitHub Release.
