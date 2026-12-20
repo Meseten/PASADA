@@ -14,6 +14,14 @@ notes to `## v<version>` for the GitHub Release and leaves a fresh empty
 
 ### New
 
+### Changed
+
+### Fixed
+
+## v0.82.25
+
+### New
+
 - Release and deployment docs now give working Windows PowerShell commands for
   the sidecar build, signing key setup, manifest build, and manual publish.
 
