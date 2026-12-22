@@ -8,7 +8,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const version = JSON.parse(
   fs.readFileSync(path.join(root, "src-tauri", "tauri.conf.json"), "utf8"),
 ).version;
-const metainfo = path.join(root, "src-tauri", "appstream", "PASADA.appdata.xml");
+const metainfo = path.join(root, "src-tauri", "appstream", "com.pasada.desktop.appdata.xml");
 const today = new Date().toISOString().slice(0, 10);
 const source = fs.readFileSync(metainfo, "utf8");
 const updated = source.replace(

@@ -408,6 +408,7 @@ jobs:
           cd frontend
           npm ci
           node scripts/stamp-appstream.mjs
+          appstreamcli validate --no-net src-tauri/appstream/com.pasada.desktop.appdata.xml
           export APPIMAGE_EXTRACT_AND_RUN=1
           export NO_STRIP=1
           BUNDLE="$PWD/src-tauri/target/release/bundle/appimage"

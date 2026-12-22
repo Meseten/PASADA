@@ -94,7 +94,7 @@ Every grade below is grounded in the codebase itself (code, tests, release steps
 | Frontend code | 12,750 lines of TypeScript/TSX (`find frontend/src -name '*.ts' -o -name '*.tsx' | xargs wc -l`); vitest **53/53** (incl. 3 pinning the Change-Motor auto-date toggle default OFF); `tsc --noEmit` clean; `next build` clean |
 | Rust shell | `cargo check` clean (11m 39s); Tauri v2 updater with minisign verification |
 | Release process | `.github/workflows/release.yml` on every push to `main`: `verify` (version guard, release-notes check, lint, typecheck, vitest, build, pytest, Playwright), `prepare` (bump four version files and `Cargo.lock`, cut release notes from `CHANGELOG.md`, tag), `release-windows` (signed MSI + NSIS), `release-linux` (signed AppImage + `.AppImage.tar.gz`), and `publish` (one `latest.json` requiring both platforms, then the GitHub Release with that version's notes) |
-| Version lockstep | 0.82.27 identical in `tauri.conf.json`, `Cargo.toml`, `APP_VERSION` in `settings/page.tsx`, and `.github/version.txt` |
+| Version lockstep | 0.82.28 identical in `tauri.conf.json`, `Cargo.toml`, `APP_VERSION` in `settings/page.tsx`, and `.github/version.txt` |
 | Live data scale | 6,137 production records exercised through the real UI |
 | Audit history | 5 documented hardening/verification passes (`AUDIT.md`) with live re-verification each time |
 
@@ -258,7 +258,7 @@ These are recorded in `docs/THREAT_MODEL.md` with their failure modes. The earli
 | Order independence | per-module DB fixtures installed in fixtures, not import time — suite passes in any order | `backend/tests/` |
 | Regression-pinning style | every client-reported defect became a named test (`test_suffix_drift_edit_is_not_renewal`, `test_computer_name_never_defaults_to_hostname`, …) | `test_api_endpoints.py`, `test_sync_security.py` |
 | Release build | reproducible signed Windows and Linux builds through the release workflow; 20 PyInstaller hidden imports pinned explicitly with rationale comment | `.github/workflows/release.yml` |
-| Version lockstep | 0.82.27 across 4 files, verified by `npm run check:versions` | `RELEASE.md` list |
+| Version lockstep | 0.82.28 across 4 files, verified by `npm run check:versions` | `RELEASE.md` list |
 | Modification track record | 5 audit passes landed security, updater, UX, naming, and dropdown changes with zero regressions | `AUDIT.md` sections 2–5 |
 | Analyzability | crash log (`PASADA_CRASH_LOG.txt`) + audit log + deliberate-decision comments (weekday KPI revert, CORS rationale, name-not-trust rule) | `backend/main.py` |
 

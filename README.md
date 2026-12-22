@@ -262,9 +262,9 @@ A scratch database auto-migrates on first boot; the first account created on it 
 
 ## Packaging and deployment readiness
 
-**Status: hardening release candidate 0.82.27, pending the Windows acceptance run and a signed package built with the office key.** The current source tree is 0.82.27 (documentation reviewed December 22, 2026); counts and versions are kept in `AUDIT.md` in the repository root and `CURRENT_STATE.md` in this folder.
+**Status: hardening release candidate 0.82.28, pending the Windows acceptance run and a signed package built with the office key.** The current source tree is 0.82.28 (documentation reviewed December 22, 2026); counts and versions are kept in `AUDIT.md` in the repository root and `CURRENT_STATE.md` in this folder.
 
-**Version note.** The source tree is 0.82.27. The next push to `main` releases 0.82.28. Releases are automatic: a push to `main` bumps the patch version, cuts the release notes from `CHANGELOG.md`, and publishes the GitHub Release.
+**Version note.** The source tree is 0.82.28. The next push to `main` releases 0.82.29. Releases are automatic: a push to `main` bumps the patch version, cuts the release notes from `CHANGELOG.md`, and publishes the GitHub Release.
 
 Verified working, with evidence in `AUDIT.md`:
 

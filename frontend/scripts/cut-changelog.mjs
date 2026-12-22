@@ -2,7 +2,7 @@
 // Cut the Unreleased section of CHANGELOG.md for an automatic release.
 //
 //   node frontend/scripts/cut-changelog.mjs --check
-//   node frontend/scripts/cut-changelog.mjs 0.82.28
+//   node frontend/scripts/cut-changelog.mjs 0.82.29
 //
 // --check exits 1 when Unreleased has no real change lines, so a release
 // cannot go out without notes. With a version, it renames "## Unreleased" to

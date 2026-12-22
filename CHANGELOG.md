@@ -16,7 +16,17 @@ notes to `## v<version>` for the GitHub Release and leaves a fresh empty
 
 ### Changed
 
+- The Linux release job validates the AppStream file with `appstreamcli`
+  before packing the AppImage.
+- The Windows installed-app smoke check is now a blocking release gate after
+  passing on the `0.82.27` and `0.82.28` runs.
+
 ### Fixed
+
+- The AppStream metadata now uses the required `com.pasada.desktop.appdata.xml`
+  file name and passes `appstreamcli validate`. The AppImage packager still
+  prints its missing-metadata warning because Tauri names the desktop file
+  `PASADA.desktop`; this warning is non-fatal and documented in `RELEASE.md`.
 
 ## v0.82.28
 

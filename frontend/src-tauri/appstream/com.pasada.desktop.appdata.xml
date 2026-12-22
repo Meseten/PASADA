@@ -11,6 +11,6 @@
   <launchable type="desktop-id">PASADA.desktop</launchable>
   <url type="homepage">https://github.com/Meseten/PASADA</url>
   <releases>
-    <release version="0.82.27" date="2026-12-22"/>
+    <release version="0.82.28" date="2026-12-22"/>
   </releases>
 </component>
