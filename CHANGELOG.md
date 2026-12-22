@@ -14,9 +14,18 @@ notes to `## v<version>` for the GitHub Release and leaves a fresh empty
 
 ### New
 
+- The Linux AppImage now carries `PASADA.appdata.xml` under
+  `usr/share/metainfo`, which matches the filename the AppImage tool expects.
+
 ### Changed
 
+- The Windows installed-app smoke check is now a blocking release gate after
+  passing on the `0.82.27` run.
+
 ### Fixed
+
+- The AppStream missing-metadata warning is fixed by shipping the file under
+  the exact AppImage filename the packager looks for.
 
 ## v0.82.27
 

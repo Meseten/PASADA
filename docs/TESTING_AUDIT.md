@@ -137,7 +137,7 @@ visibility split (`test_admin_console.py`).
 
 Windows-only items remain unrun: NSIS install, update replacement, Word PDF export,
 firewall prompts, and Authenticode. The Windows smoke job in `release.yml` is
-still non-blocking, but it now searches the uninstall registry and retries before reporting a missing app.
+now blocking; it searches the uninstall registry and retries before reporting a missing app, and it passed on the `0.82.27` run.
 
 ---
 

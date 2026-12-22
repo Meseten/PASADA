@@ -277,8 +277,7 @@ jobs:
           npm ci
           npm run tauri build -- --verbose
 
-      - name: Packaged install smoke (non-blocking)
-        continue-on-error: true
+      - name: Packaged install smoke
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'

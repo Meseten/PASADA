@@ -1,13 +1,14 @@
 # Releasing PASADA
 
-*Current version: 0.82.26 (December 20, 2026). The version record and the
+*Current version: 0.82.27 (December 20, 2026). The version record and the
 software counts are listed in `CURRENT_STATE.md` in the repository root.*
 
 **Do not reuse a published version.** The `v0.82.22` release was the old
 automated build. `v0.82.24` carries the 0.82.23 template, preview, and
 dashboard fixes. `v0.82.25` carries the release docs review. `v0.82.26`
-carries the Quick PIN and Balsahan address fixes. The next push to `main`
-releases `0.82.27`. Check `git tag --list "v<version>"` and
+carries the Quick PIN and Balsahan address fixes. `v0.82.27` carries the
+history repair, import expansion, and salted PIN storage. The next push to
+`main` releases `0.82.28`. Check `git tag --list "v<version>"` and
 `gh release view "v<version>"` before you build. If either already exists,
 pick the next version.
 
@@ -172,7 +173,7 @@ SHA-256. Without them the build still publishes with the updater signature
 only, and SmartScreen can warn users.
 
 AppStream metadata for the Linux AppImage lives at
-`frontend/src-tauri/appstream/com.pasada.desktop.appdata.xml`. The Linux job
+`frontend/src-tauri/appstream/PASADA.appdata.xml`. The Linux job
 runs `node frontend/scripts/stamp-appstream.mjs` before the build so the
 release version is current, and installs `appstream` for validation.
 

@@ -45,7 +45,7 @@
     "linux": {
       "appimage": {
         "files": {
-          "/usr/share/metainfo/com.pasada.desktop.appdata.xml": "./appstream/com.pasada.desktop.appdata.xml"
+          "/usr/share/metainfo/PASADA.appdata.xml": "./appstream/PASADA.appdata.xml"
         }
       }
     },
