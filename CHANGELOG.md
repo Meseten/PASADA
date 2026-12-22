@@ -14,6 +14,14 @@ notes to `## v<version>` for the GitHub Release and leaves a fresh empty
 
 ### New
 
+### Changed
+
+### Fixed
+
+## v0.82.27
+
+### New
+
 - PASADA now checks each record's edit history at startup and in Refresh DB.
   Records whose history shows `BALSAHAN` before becoming `TIMALAN BALSAHAN`
   are restored to `BALSAHAN` and logged as `ADDRESS_HISTORY_FIX`.
