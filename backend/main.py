@@ -68,7 +68,7 @@ from doc_generator import generate_certificate, generate_toda_summary
 from extractor import extract_docx_data
 import backup_crypto
 import sync_engine
-from sync_engine import (start_lan_sync, get_local_ip, PEERS, get_last_sync_check,
+from sync_engine import (start_lan_sync, stop_lan_sync, get_local_ip, PEERS, get_last_sync_check,
                          cluster_secret_fingerprint, rotate_cluster_secret, import_cluster_secret,
                          arm_pairing_pin, clear_pairing_pin, pin_pairing_status,
                          request_pin_join, pin_join_was_successful)
@@ -278,7 +278,13 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             force_log(f"ML engine preload deferred: {e}")
     threading.Thread(target=safe_ml_warmup, daemon=True).start()
-    yield
+    try:
+        yield
+    finally:
+        try:
+            stop_lan_sync()
+        except Exception:
+            pass
 
 # API SCHEMA: /docs, /redoc, and /openapi.json are a development aid. The
 # office build answers other computers on the LAN for sync, so publishing a

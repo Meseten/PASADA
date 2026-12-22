@@ -968,6 +968,10 @@ def parse_discovery_payload(data: bytes, local_ip: str, now: float = None):
 # was busy, a peer discovered late). Like the discovery broadcast, the nudge
 # carries no secret, is time-boxed, and never repeats a nonce.
 _wake_pull_loop = threading.Event()
+_lan_sync_stop = threading.Event()
+_lan_sync_lock = threading.Lock()
+_lan_sync_started = False
+_lan_sync_threads = []
 
 def request_sync_cycle():
     """Wake the pull loop NOW instead of at its next periodic tick."""
@@ -1242,31 +1246,38 @@ def broadcast_presence():
     udp_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     udp_socket.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
 
-    while True:
+    try:
+        while not _lan_sync_stop.is_set():
+            try:
+                # STALE-IP GUARD: the LAN address is re-read every pass instead of
+                # once at thread start. A machine issued a new DHCP address after
+                # boot used to keep advertising its OLD ip inside every signed
+                # payload, so peers registered the dead address, pulls against it
+                # failed, and the machine was dropped — forever. Re-reading every
+                # pass makes the very next broadcast carry the current address.
+                local_ip = get_local_ip()
+                # SIGNED BROADCAST: proves membership without revealing the secret.
+                _send_announcement(build_discovery_payload(local_ip), udp_socket)
+                # PAIRING OFFER: advertised alongside discovery so a fresh install
+                # can find this machine and ask for the cluster secret. Cheap
+                # (one datagram), signed by our pairing key, and only meaningful
+                # to machines that have no key of their own yet. Sent only while
+                # this machine trusts itself to onboard strangers (pairing on)
+                # and is still effectively solo or open — the listener refuses
+                # challenges once the cluster is formed.
+                if auto_pairing_enabled():
+                    offer = build_offer_payload(local_ip)
+                    if offer:
+                        _send_announcement(offer, udp_socket)
+            except Exception:
+                pass
+            if _lan_sync_stop.wait(10):
+                break
+    finally:
         try:
-            # STALE-IP GUARD: the LAN address is re-read every pass instead of
-            # once at thread start. A machine issued a new DHCP address after
-            # boot used to keep advertising its OLD ip inside every signed
-            # payload, so peers registered the dead address, pulls against it
-            # failed, and the machine was dropped — forever. Re-reading every
-            # pass makes the very next broadcast carry the current address.
-            local_ip = get_local_ip()
-            # SIGNED BROADCAST: proves membership without revealing the secret.
-            _send_announcement(build_discovery_payload(local_ip), udp_socket)
-            # PAIRING OFFER: advertised alongside discovery so a fresh install
-            # can find this machine and ask for the cluster secret. Cheap
-            # (one datagram), signed by our pairing key, and only meaningful
-            # to machines that have no key of their own yet. Sent only while
-            # this machine trusts itself to onboard strangers (pairing on)
-            # and is still effectively solo or open — the listener refuses
-            # challenges once the cluster is formed.
-            if auto_pairing_enabled():
-                offer = build_offer_payload(local_ip)
-                if offer:
-                    _send_announcement(offer, udp_socket)
+            udp_socket.close()
         except Exception:
             pass
-        time.sleep(10)
 
 def _send_unicast(payload: bytes, dest_ip: str):
     """One-off socket: replies go straight to the joining machine rather
@@ -1408,6 +1419,8 @@ def listen_for_peers():
     _LISTENER_STATE["port"] = port
     udp_socket = None
     while udp_socket is None:
+        if _lan_sync_stop.is_set():
+            return
         try:
             udp_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             udp_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -1427,10 +1440,16 @@ def listen_for_peers():
                       f"{port}/udp; Windows: allow PASADA or the port on UDP "
                       "through Windows Defender Firewall) and any other running "
                       "copy of PASADA. Retrying every 5 seconds.")
-            time.sleep(5)
+            if _lan_sync_stop.wait(5):
+                return
     local_ip = get_local_ip()
+    try:
+        udp_socket.settimeout(1.0)
+    except Exception:
+        return
 
-    while True:
+    while not _lan_sync_stop.is_set():
+        addr = None
         try:
             data, addr = udp_socket.recvfrom(4096)
             # OFFERS/CHALLENGES/REPLIES share the port; dispatch on the
@@ -1538,8 +1557,16 @@ def listen_for_peers():
                 # Always refresh the name: the office may rename a machine.
                 PEER_NAMES[peer_ip] = name
                 _mark_peer_seen(peer_ip)
+        except socket.timeout:
+            continue
         except Exception as e:
+            if _lan_sync_stop.is_set():
+                break
             _log_listener_drop_once(addr, e)
+    try:
+        udp_socket.close()
+    except Exception:
+        pass
 
 # LISTENER DROP VISIBILITY: a handler erroring on every datagram used to be
 # invisible (bare `except: pass`), which once cost a full lab session to find.
@@ -1710,13 +1737,15 @@ def _note_poison_row():
         _poison_rows["n"] = 0
 
 def sync_with_peers():
-    while True:
+    while not _lan_sync_stop.is_set():
         # HEARTBEAT-AWARE WAIT: sleep up to 10 seconds, but a signed nudge
         # from any peer wakes this pull loop at once for an immediate pull. Clear
         # BEFORE the cycle so a nudge that arrives while we are pulling still
         # wins one more quick pass after it.
         _wake_pull_loop.wait(timeout=10)
         _wake_pull_loop.clear()
+        if _lan_sync_stop.is_set():
+            break
         try:
             db = SessionLocal()
         except Exception as e:
@@ -1953,7 +1982,35 @@ def _log_sync_startup():
         pass
 
 def start_lan_sync():
-    _log_sync_startup()
-    threading.Thread(target=broadcast_presence, daemon=True).start()
-    threading.Thread(target=listen_for_peers, daemon=True).start()
-    threading.Thread(target=sync_with_peers, daemon=True).start()
+    global _lan_sync_started, _lan_sync_threads
+    with _lan_sync_lock:
+        if _lan_sync_started and any(t.is_alive() for t in _lan_sync_threads):
+            return
+        _lan_sync_stop.clear()
+        _wake_pull_loop.clear()
+        _log_sync_startup()
+        threads = [
+            threading.Thread(target=broadcast_presence, daemon=True),
+            threading.Thread(target=listen_for_peers, daemon=True),
+            threading.Thread(target=sync_with_peers, daemon=True),
+        ]
+        for thread in threads:
+            thread.start()
+        _lan_sync_threads = threads
+        _lan_sync_started = True
+
+
+def stop_lan_sync(timeout=3.0):
+    """Stop the LAN sync workers on app shutdown and wait for them to exit."""
+    global _lan_sync_started
+    _lan_sync_stop.set()
+    _wake_pull_loop.set()
+    with _lan_sync_lock:
+        threads = list(_lan_sync_threads)
+        _lan_sync_started = False
+    current = threading.current_thread()
+    for thread in threads:
+        if thread is not current and thread.is_alive():
+            thread.join(timeout=timeout)
+    if not any(t is not current and t.is_alive() for t in threads):
+        _lan_sync_stop.clear()

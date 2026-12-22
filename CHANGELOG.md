@@ -20,6 +20,8 @@ notes to `## v<version>` for the GitHub Release and leaves a fresh empty
   before packing the AppImage.
 - The Windows installed-app smoke check is now a blocking release gate after
   passing on the `0.82.27` and `0.82.28` runs.
+- LAN sync worker threads now stop on application shutdown, so a closed app or
+  test client leaves no pull loop or listener behind.
 
 ### Fixed
 
