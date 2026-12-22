@@ -14,6 +14,14 @@ notes to `## v<version>` for the GitHub Release and leaves a fresh empty
 
 ### New
 
+### Changed
+
+### Fixed
+
+## v0.82.26
+
+### New
+
 - Quick PIN settings now ask for the current PIN before an update or removal,
   and a new PIN must be typed twice.
 - Address handling now keeps `BALSAHAN` as its own Naic barangay instead of
