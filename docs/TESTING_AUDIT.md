@@ -30,7 +30,7 @@ This is the run `README.md` and `CURRENT_STATE.md` quote.
 | Command | Result |
 |---|---|
 | `venv/bin/python -m pytest -q` | **256 passed** of 256 collected, 5 warnings, 482 s, exit 0, with the slower release limits (1000 ms write, 2000 ms stats). |
-| `npx vitest run` | **53 passed** in 12 files, exit 0 |
+| `npx vitest run` | **56 passed** in 13 files, exit 0 |
 | `npx tsc --noEmit` | exit 0 |
 | `npx eslint src` | exit 0 |
 | `PASADA_PENTEST_BASE=http://127.0.0.1:43999 venv/bin/python tests/live_security_pentest.py` | **52/52 passed** against a throwaway loopback instance |
@@ -214,7 +214,7 @@ below still names the files that existed at the November baseline.
 | `live_pairing_test.py`, `live_pin_pairing_test.py` | Two-process pairing drills |
 | `conftest.py` | Shared fixtures and isolated database setup |
 
-Frontend (53 tests, 12 files): API client authorization and error handling, the restore
+Frontend (56 tests, 13 files): API client authorization and error handling, the restore
 UI, the pairing panel, Change-Motor auto-date defaults, and edit-undo behaviour in the
 records client.
 

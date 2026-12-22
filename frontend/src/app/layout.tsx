@@ -34,6 +34,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { ConfirmDialogHost, confirmDialog } from "@/components/ui/confirm-dialog"
 import { API_URL, fetchWithAuth, clearAuthAndRedirect } from "@/lib/api"
+import { verifyPin } from "@/lib/pin-lock"
 import { startTour, stopTour } from "@/lib/tutorial"
 import {
   useMounted,
@@ -391,12 +392,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-        const msgBuffer = new TextEncoder().encode(pinInput);
-        const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
-        const hashArray = Array.from(new Uint8Array(hashBuffer));
-        const hashHex = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-        
-        if (hashHex === localStorage.getItem("pasada_pin")) {
+        if (await verifyPin(pinInput)) {
             setPinUnlocked(true);
             setPinError("");
             setPinInput("");

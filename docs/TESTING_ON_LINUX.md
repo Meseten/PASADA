@@ -96,7 +96,7 @@ source venv/bin/activate
 pytest                        # full suite
 pytest --cov                  # with statement coverage report
 
-# Frontend: 53 vitest tests in 12 files (restore UI, pairing panel, API client,
+# Frontend: 56 vitest tests in 13 files (restore UI, pairing panel, PIN settings, API client,
 # session diagnostics, backup snooze, dashboard, ...)
 export PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH"
 cd ../frontend

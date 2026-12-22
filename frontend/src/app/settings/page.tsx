@@ -29,6 +29,7 @@ import {
 import { API_URL, fetchWithAuth } from "@/lib/api";
 import { readAutoChangeMotorDate, readSavePreview, writeAutoChangeMotorDate, writeSavePreview } from "@/lib/record-prefs";
 import { useStoredString } from "@/lib/client-store";
+import { removePin, savePin, verifyPin } from "@/lib/pin-lock";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -76,7 +77,12 @@ export default function Settings() {
   const [autoChangeMotorDate, setAutoChangeMotorDate] = useState(false);
   
   const [hasPin, setHasPin] = useState(false);
+  const [currentPin, setCurrentPin] = useState("");
   const [newPin, setNewPin] = useState("");
+  const [confirmPin, setConfirmPin] = useState("");
+  const [removePinOpen, setRemovePinOpen] = useState(false);
+  const [removePinDraft, setRemovePinDraft] = useState("");
+  const [removePinError, setRemovePinError] = useState("");
   // IDLE LOCK: how long an untouched window stays open before the PIN covers
   // it. "none" / "5" / "30" minutes, stored on this computer. The same key is
   // read by the app shell, so a change here takes effect at once.
@@ -635,25 +641,51 @@ export default function Settings() {
       showToast("PIN must be at least 4 characters.", "error");
       return;
     }
+    if (newPin !== confirmPin) {
+      showToast("The two PIN entries do not match. The PIN was not changed.", "error");
+      return;
+    }
     try {
-      const msgBuffer = new TextEncoder().encode(newPin);
-      const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
-      const hashArray = Array.from(new Uint8Array(hashBuffer));
-      const hashHex = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-      localStorage.setItem("pasada_pin", hashHex);
+      if (hasPin && !(await verifyPin(currentPin))) {
+        showToast("Current PIN is incorrect. The PIN was not changed.", "error");
+        return;
+      }
+      await savePin(newPin);
       setHasPin(true);
+      setCurrentPin("");
       setNewPin("");
-      showToast("PIN saved successfully. App will lock upon relaunch.", "success");
+      setConfirmPin("");
+      showToast(hasPin ? "PIN updated successfully." : "PIN saved successfully. App will lock upon relaunch.", "success");
     } catch {
       showToast("Failed to secure PIN on this device.", "error");
     }
   };
 
-  const handleRemovePin = () => {
-    localStorage.removeItem("pasada_pin");
-    sessionStorage.removeItem("pasada_pin_unlocked");
-    setHasPin(false);
-    showToast("Quick PIN unlock removed.", "success");
+  const handleOpenRemovePin = () => {
+    setRemovePinDraft("");
+    setRemovePinError("");
+    setRemovePinOpen(true);
+  };
+
+  const handleConfirmRemovePin = async () => {
+    try {
+      if (!(await verifyPin(removePinDraft))) {
+        setRemovePinError("Incorrect PIN. The PIN was not removed.");
+        setRemovePinDraft("");
+        return;
+      }
+      removePin();
+      setHasPin(false);
+      setCurrentPin("");
+      setNewPin("");
+      setConfirmPin("");
+      setRemovePinOpen(false);
+      setRemovePinDraft("");
+      setRemovePinError("");
+      showToast("Quick PIN unlock removed.", "success");
+    } catch {
+      setRemovePinError("Could not check the PIN. Try again.");
+    }
   };
 
   const handleSetIdleLock = (value: string) => {
@@ -1401,17 +1433,51 @@ export default function Settings() {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
                   {/* Left Column: Set or Update Form */}
                   <form onSubmit={handleSetPin} className="space-y-4">
+                    {hasPin && (
+                      <div className="space-y-1.5">
+                        <label htmlFor="pin-current" className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                          Current PIN
+                        </label>
+                        <input
+                          id="pin-current"
+                          type="password"
+                          value={currentPin}
+                          onChange={(e) => setCurrentPin(e.target.value)}
+                          placeholder="Enter current PIN"
+                          autoComplete="current-password"
+                          className="w-full bg-background border border-border shadow-sm rounded-lg px-4 py-3 text-center text-lg font-mono font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          required
+                        />
+                      </div>
+                    )}
                     <div className="space-y-1.5">
-                      <label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
-                        {hasPin ? "Enter New PIN (Overwrites current)" : "Create Security PIN (4+ Digits)"}
+                      <label htmlFor="pin-new" className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                        {hasPin ? "Enter New PIN" : "Create Security PIN (4+ Digits)"}
                       </label>
                       <input 
+                        id="pin-new"
                         type="password" 
                         value={newPin} 
                         onChange={(e) => setNewPin(e.target.value)} 
                         placeholder="• • • •" 
+                        autoComplete="new-password"
                         className="w-full bg-background border border-border shadow-sm rounded-lg px-4 py-3 text-center text-lg font-mono font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-blue-500" 
                         required 
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label htmlFor="pin-confirm" className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                        Confirm New PIN
+                      </label>
+                      <input
+                        id="pin-confirm"
+                        type="password"
+                        value={confirmPin}
+                        onChange={(e) => setConfirmPin(e.target.value)}
+                        placeholder="Type the new PIN again"
+                        autoComplete="new-password"
+                        className="w-full bg-background border border-border shadow-sm rounded-lg px-4 py-3 text-center text-lg font-mono font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        required
                       />
                     </div>
                     <button 
@@ -1434,7 +1500,7 @@ export default function Settings() {
 
                     {hasPin ? (
                       <button 
-                        onClick={handleRemovePin} 
+                        onClick={handleOpenRemovePin} 
                         type="button"
                         className="w-full bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 dark:bg-red-950/30 dark:border-red-900/50 dark:hover:bg-red-900/40 font-bold h-11 rounded-lg transition-all flex items-center justify-center gap-2 text-xs"
                       >
@@ -1858,6 +1924,40 @@ export default function Settings() {
           )}
         </div>
       </div>
+
+      {/* REMOVE PIN: the PIN must be typed again before removal, so a
+          passer-by cannot switch off the lock on an open window. */}
+      <Dialog open={removePinOpen} onOpenChange={(open) => {
+        setRemovePinOpen(open);
+        if (!open) { setRemovePinDraft(""); setRemovePinError(""); }
+      }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Remove Quick PIN?</DialogTitle>
+            <DialogDescription>
+              PASADA will stop asking for a PIN when this app opens or after it sits idle.
+              Type your current PIN to confirm.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="remove-pin-current">Current PIN</Label>
+            <Input id="remove-pin-current" type="password" value={removePinDraft} autoComplete="off"
+              aria-label="Current PIN for removal"
+              onChange={(e) => { setRemovePinDraft(e.target.value); setRemovePinError(""); }}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void handleConfirmRemovePin(); } }} />
+            {removePinError && (
+              <p className="text-xs font-bold text-red-700 dark:text-red-300">{removePinError}</p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRemovePinOpen(false)} className="font-bold">Cancel</Button>
+            <Button onClick={() => { void handleConfirmRemovePin(); }} disabled={!removePinDraft}
+              className="font-bold bg-red-600 hover:bg-red-700 text-white">
+              <Trash2 size={14} className="mr-2" /> Remove PIN
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Toast Notification Container */}
       <div className="fixed bottom-6 right-6 z-[9999] flex flex-col gap-2 pointer-events-none">

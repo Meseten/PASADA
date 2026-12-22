@@ -654,6 +654,41 @@ def test_address_abbreviation_expansion():
     target2 = next(r for r in records2 if r["sbn_no"].startswith("ADR-002"))
     assert target2["address"] == "TIMALAN BALSAHAN, NAIC, CAVITE"
 
+    # BALSAHAN is its own barangay in Naic (PSGC 0402115002). A plain
+    # BALSAHAN entry must stay BALSAHAN and must never become TIMALAN
+    # BALSAHAN, which is a different barangay (PSGC 0402115031).
+    create_res3 = client.post("/franchise/", json={
+        "sbn_no": "ADR-003", "operator_name": "BALSAHAN OPERATOR",
+        "address": "BALSAHAN", "motor_no": "AD-M3", "chassis_no": "AD-C3",
+        "make": "HONDA", "plate_no": "AD-333", "route": "NCTODA"
+    }, headers=headers)
+    assert create_res3.status_code == 200
+    records3 = client.get("/franchise/route/NPTODA", headers=headers).json()
+    target3 = next(r for r in records3 if r["sbn_no"].startswith("ADR-003"))
+    assert target3["address"] == "BALSAHAN"
+
+    create_res4 = client.post("/franchise/", json={
+        "sbn_no": "ADR-004", "operator_name": "BALSAHAN SUFFIX OPERATOR",
+        "address": "BALSAHAN, NAIC, CAVITE", "motor_no": "AD-M4", "chassis_no": "AD-C4",
+        "make": "HONDA", "plate_no": "AD-444", "route": "NPTODA"
+    }, headers=headers)
+    assert create_res4.status_code == 200
+    records4 = client.get("/franchise/route/NPTODA", headers=headers).json()
+    target4 = next(r for r in records4 if r["sbn_no"].startswith("ADR-004"))
+    assert target4["address"] == "BALSAHAN, NAIC, CAVITE"
+
+    # Editing a BALSAHAN record must keep the address as BALSAHAN too.
+    edit_res = client.put(f"/franchise/{target3['id']}", json={
+        "sbn_no": target3["sbn_no"], "original_sbn_no": target3["sbn_no"],
+        "operator_name": "BALSAHAN OPERATOR EDIT", "address": "BALSAHAN, NAIC, CAVITE",
+        "motor_no": "AD-M3", "chassis_no": "AD-C3", "make": "HONDA",
+        "plate_no": "AD-333", "route": "NPTODA", "issue_date": "", "valid_until": ""
+    }, headers=headers)
+    assert edit_res.status_code == 200
+    records3b = client.get("/franchise/route/NPTODA", headers=headers).json()
+    target3b = next(r for r in records3b if r["sbn_no"].startswith("ADR-003"))
+    assert target3b["address"] == "BALSAHAN, NAIC, CAVITE"
+
 # --- CHANGE MOTOR AUTO-DATE TOGGLE (Settings default OFF) ---
 def test_change_motor_auto_date_off_keeps_date():
     """Kapag OFF ang auto-date toggle (default), pag papalit ng motor specs

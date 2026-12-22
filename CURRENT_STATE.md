@@ -1,16 +1,15 @@
-# Current state (December 12, 2026)
+# Current state (December 20, 2026)
 
 The numbers below come from the tree at this commit. Commands are named so the
 values can be re-measured.
 
 | Item | Value | How measured |
 |---|---|---|
-| Application version | 0.82.24 | `frontend/src-tauri/tauri.conf.json` |
+| Application version | 0.82.25 | `frontend/src-tauri/tauri.conf.json` |
 | Backend tests | 258 collected, 249 test functions, 25 files | `venv/bin/python -m pytest --collect-only -q` |
 | Browser tests | 15 chromium tests in 4 spec files, all passed on December 20, 2026 | `npx playwright test --project=chromium` |
-| Security check | 52 live checks against an isolated backend | `PASADA_PENTEST_BASE=http://127.0.0.1:43999 venv/bin/python tests/live_security_pentest.py` |
-| Frontend tests | 53, in 12 files | `npx vitest run` |
-| Browser tests | 15 tests in chromium from 14 spec cases in 4 files (4 packaged smoke, 5 core flows, 4 window sizes, 2 Inactive page); all passed on December 11, 2026 | `npx playwright test --project=chromium` |
+| Security check | 52 live checks against an isolated backend, all passed on December 20, 2026 | `PASADA_PENTEST_BASE=http://127.0.0.1:43999 venv/bin/python tests/live_security_pentest.py` |
+| Frontend tests | 56, in 13 files | `npx vitest run` |
 | Frontend typecheck | clean | `npx tsc --noEmit` |
 | Lint | clean | `npx eslint src` |
 | Manual | 43 pages, 15 figures, 17 tables | `pdfinfo PASADA_Software_Manual_Guide.pdf` |

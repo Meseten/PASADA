@@ -39,7 +39,7 @@ What can be said truthfully today:
 | :--- | :--- | :--- |
 | Requirements and behavior | `AUDIT.md`, `CURRENT_STATE.md`, `docs/TESTING_AUDIT.md`, `docs/ISO25010_COMPLIANCE.md` | Available |
 | Functional tests | Backend pytest suite, 258 collected tests | 258 passed on December 20, 2026 with the release limits |
-| Frontend tests | Vitest, 53 tests in 12 files | 53 passed |
+| Frontend tests | Vitest, 56 tests in 13 files | 56 passed |
 | Browser flows | Playwright chromium, 15 tests | 15 passed on December 11, 2026 |
 | Security test | `docs/SECURITY_PENTEST.md`, `backend/tests/live_security_pentest.py` | 52 of 52 checks passed, including encrypted sync payload and loopback-only API |
 | ML behavior | `docs/ML_MODEL_CARD.md`, `backend/tests/test_ml_engine.py` | 15 tests passed |

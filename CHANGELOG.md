@@ -14,9 +14,23 @@ notes to `## v<version>` for the GitHub Release and leaves a fresh empty
 
 ### New
 
+- Quick PIN settings now ask for the current PIN before an update or removal,
+  and a new PIN must be typed twice.
+- Address handling now keeps `BALSAHAN` as its own Naic barangay instead of
+  rewriting it to `TIMALAN BALSAHAN`.
+
 ### Changed
 
+- The lock screen and the settings page share one PIN helper.
+
 ### Fixed
+
+- Saving a `BALSAHAN` address for NCTODA or NPTODA records no longer changes it
+  to `TIMALAN BALSAHAN`. `TIM.BALSAHAN` still expands to `TIMALAN BALSAHAN`.
+- Removing the Quick PIN now needs the current PIN typed again, so a passer-by
+  cannot switch off the lock on an open window.
+- Overwriting a saved PIN now requires the current PIN and a matching
+  confirmation entry.
 
 ## v0.82.25
 

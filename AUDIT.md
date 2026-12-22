@@ -13,7 +13,7 @@ is in `CURRENT_STATE.md`.
 | Application version | 0.82.20 |
 | HTTP endpoints | 89 (41 GET, 35 POST, 10 PUT, 3 DELETE) |
 | Backend tests | 249 test functions (258 collected), in 25 files |
-| Frontend tests | 53, in 12 files |
+| Frontend tests | 56, in 13 files |
 | `main.py` | 5,860 lines |
 
 The endpoint figure was reported as 82 in an earlier draft of this review, then as 81.
@@ -354,7 +354,7 @@ The download happens while the app is still serving requests, so an office compu
 |---|---|
 | `npx eslint src` | exit 0 |
 | `npx tsc --noEmit` | exit 0 |
-| `npx vitest run` | 51 passed in 12 files, exit 0 |
+| `npx vitest run` | 56 passed in 13 files, exit 0 |
 | `npx playwright test --project=chromium` | 13 passed, exit 0 |
 | `npm run build` | exit 0 |
 | `pytest -q` (isolated `PASADA_DATA_DIR`) | 246 passed, 1 failed of 247. The failure is `test_concurrent_write_throughput` (0.464 s per write against a 0.300 s budget) on a heavily loaded desktop. The 50k cold-stats budget passed on this run. |
@@ -373,7 +373,7 @@ The download happens while the app is still serving requests, so an office compu
 
 - Windows install, update replacement, Word PDF rendering, firewall prompts, and Authenticode signing cannot be run on this Linux machine. The release workflow runs a non-blocking Windows install smoke, and the installer must also be installed and started on a real Windows PC before rollout. The full acceptance script is `docs/WINDOWS_UAT.md`; it is prepared but not executed, so no Windows pass is claimed.
 - The API still binds `0.0.0.0` by default so LAN sync works. Middleware now answers only `/api/sync/pull` to a non-loopback caller; every other route, including auth, admin, diagnostics, downloads, and `/health`, is loopback-only. Sync pulls require the HMAC cluster signature and return an AES-256-GCM envelope bound to the request nonce. `PASADA_API_HOST=127.0.0.1` is the standalone override.
-- The version files are committed at 0.82.24. The `v0.82.24` release carries the 0.82.23 fixes. Releases are automatic again through `.github/workflows/release.yml`; every release takes its notes from `CHANGELOG.md`.
+- The version files are committed at 0.82.25. The `v0.82.24` release carries the 0.82.23 fixes, and `v0.82.25` carries the release docs review. Releases are automatic through `.github/workflows/release.yml`; every release takes its notes from `CHANGELOG.md`.
 - The local AppImage is signed with a throwaway development key and has no published `.sig` or updater tarball. Office machines must receive a release built with the office signing key.
 - The write-throughput budget misses on this loaded host. The product remains within the documented functional behaviour; the budget needs a quiet machine or a deliberate threshold review, not a skipped assertion.
 
