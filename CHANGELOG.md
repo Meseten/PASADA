@@ -16,6 +16,14 @@ notes to `## v<version>` for the GitHub Release and leaves a fresh empty
 
 ### Changed
 
+### Fixed
+
+## v0.82.29
+
+### New
+
+### Changed
+
 - The Linux release job validates the AppStream file with `appstreamcli`
   before packing the AppImage.
 - The Windows installed-app smoke check is now a blocking release gate after
