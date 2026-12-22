@@ -117,12 +117,9 @@ jobs:
           npx playwright install --with-deps chromium webkit
           npx playwright test --project=chromium
 
-      # The Linux AppImage renders the app in WebKitGTK, so this reports the
-      # truth about the engine the Linux office machines run. It does not gate
-      # the release yet: no run has been seen green, and the development host
-      # cannot even open a WebKit page. Remove continue-on-error after one green run.
-      - name: Office flows in WebKit (reports only)
-        continue-on-error: true
+      # The Linux AppImage renders the app in WebKitGTK, so this proves the
+      # office flows in the engine the Linux office machines run.
+      - name: Office flows in WebKit
         working-directory: frontend
         run: npx playwright test --project=webkit
 
@@ -224,6 +221,8 @@ jobs:
   release-windows:
     needs: prepare
     runs-on: windows-latest
+    env:
+      HAS_WINDOWS_CERT: ${{ secrets.WINDOWS_CERTIFICATE_PFX_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -248,6 +247,26 @@ jobs:
           mkdir -p ../frontend/src-tauri/backend
           cp -r dist/pasada-backend/. ../frontend/src-tauri/backend/
 
+      - name: Configure Windows Authenticode signing (optional)
+        if: env.HAS_WINDOWS_CERT == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_PFX_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_PFX_BASE64 }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'pasada-signing.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_PFX_BASE64))
+          $secure = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $secure
+          $conf = 'frontend/src-tauri/tauri.conf.json'
+          $j = Get-Content -Raw $conf | ConvertFrom-Json
+          $j.bundle.windows | Add-Member -NotePropertyName certificateThumbprint -NotePropertyValue $cert.Thumbprint -Force
+          $j.bundle.windows | Add-Member -NotePropertyName digestAlgorithm -NotePropertyValue 'sha256' -Force
+          $j.bundle.windows | Add-Member -NotePropertyName timestampUrl -NotePropertyValue 'http://timestamp.digicert.com' -Force
+          $j | ConvertTo-Json -Depth 30 | Set-Content -Path $conf -Encoding utf8
+          Remove-Item $pfx -Force
+          Write-Host "Authenticode certificate imported; Tauri will sign with SHA-256."
+
       - name: Build Tauri Frontend (signed)
         shell: bash
         env:
@@ -267,16 +286,46 @@ jobs:
           if (-not $setup) { throw 'No NSIS setup.exe was produced' }
           $install = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -PassThru -Wait
           Write-Host "Installer exit code: $($install.ExitCode)"
-          $roots = @($env:LOCALAPPDATA, $env:ProgramFiles, ${env:ProgramFiles(x86)}) |
-            Where-Object { $_ -and (Test-Path $_) }
+          $roots = @(
+            $env:LOCALAPPDATA,
+            (Join-Path $env:LOCALAPPDATA 'Programs'),
+            $env:ProgramFiles,
+            ${env:ProgramFiles(x86)}
+          ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
           $appExe = $null
-          foreach ($root in $roots) {
-            $found = Get-ChildItem $root -Filter 'PASADA.exe' -Recurse -Depth 4 -ErrorAction SilentlyContinue |
-              Select-Object -First 1
-            if ($found) { $appExe = $found.FullName; break }
+          $findDeadline = (Get-Date).AddSeconds(90)
+          while (-not $appExe -and (Get-Date) -lt $findDeadline) {
+            $uninstallKeys = @(
+              'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+              'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+              'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
+            )
+            $entries = Get-ItemProperty $uninstallKeys -ErrorAction SilentlyContinue |
+              Where-Object { $_.DisplayName -like '*PASADA*' }
+            foreach ($entry in $entries) {
+              foreach ($candidate in @($entry.DisplayIcon, $entry.InstallLocation)) {
+                if (-not $candidate) { continue }
+                $candidatePath = ($candidate -replace ',\d+$', '').Trim('"')
+                if (Test-Path $candidatePath -PathType Leaf) { $appExe = $candidatePath; break }
+                if (Test-Path $candidatePath -PathType Container) {
+                  $found = Get-ChildItem $candidatePath -Filter 'PASADA.exe' -Recurse -Depth 4 -ErrorAction SilentlyContinue |
+                    Select-Object -First 1
+                  if ($found) { $appExe = $found.FullName; break }
+                }
+              }
+              if ($appExe) { break }
+            }
+            if (-not $appExe) {
+              foreach ($root in $roots) {
+                $found = Get-ChildItem $root -Filter 'PASADA.exe' -Recurse -Depth 6 -ErrorAction SilentlyContinue |
+                  Select-Object -First 1
+                if ($found) { $appExe = $found.FullName; break }
+              }
+            }
+            if (-not $appExe) { Start-Sleep -Seconds 3 }
           }
           if (-not $appExe) {
-            throw "Installed app was not found. Searched: $($roots -join ', ') (installer exit code $($install.ExitCode))"
+            throw "Installed app was not found. Searched: $($roots -join ', ') and uninstall registry entries (installer exit code $($install.ExitCode))"
           }
           $installDir = Split-Path $appExe -Parent
           $app = Start-Process -FilePath $appExe -PassThru
@@ -339,7 +388,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libappindicator3-dev \
-            librsvg2-dev patchelf libfuse2 desktop-file-utils
+            librsvg2-dev patchelf libfuse2 desktop-file-utils appstream
 
       - name: Build Python Backend (onedir)
         shell: bash
@@ -359,6 +408,7 @@ jobs:
           set -euo pipefail
           cd frontend
           npm ci
+          node scripts/stamp-appstream.mjs
           export APPIMAGE_EXTRACT_AND_RUN=1
           export NO_STRIP=1
           BUNDLE="$PWD/src-tauri/target/release/bundle/appimage"

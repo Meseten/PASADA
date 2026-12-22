@@ -85,7 +85,7 @@ December 8, 2026; the current values and the executed results are listed in
 `CURRENT_STATE.md` and `docs/TESTING_AUDIT.md`.
 
 ```bash
-# Backend: 258 collected tests across 25 files (endpoints, PIN pairing, sync
+# Backend: 260 collected tests across 25 files (endpoints, PIN pairing, sync
 # security, business logic, uploads, performance incl. 50k scale, backup
 # restore, protocol version, migration, restore flow). The two performance
 # tests are timing budgets: on a loaded machine they can miss (measured 0.454s
@@ -96,7 +96,7 @@ source venv/bin/activate
 pytest                        # full suite
 pytest --cov                  # with statement coverage report
 
-# Frontend: 56 vitest tests in 13 files (restore UI, pairing panel, PIN settings, API client,
+# Frontend: 57 vitest tests in 13 files (restore UI, pairing panel, PIN settings, API client,
 # session diagnostics, backup snooze, dashboard, ...)
 export PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH"
 cd ../frontend
@@ -106,8 +106,8 @@ npx vitest run
 npx tsc --noEmit
 ```
 
-The main backend test files and what they pin. The suite has 25 files, 249 test functions and
-258 collected items; the table shows the ones that cover the risky paths. SBN below means the
+The main backend test files and what they pin. The suite has 25 files, 251 test functions and
+260 collected items; the table shows the ones that cover the risky paths. SBN below means the
 Sangguniang Bayan Number, the franchise number assigned to one tricycle slot:
 
 | File | Pins |

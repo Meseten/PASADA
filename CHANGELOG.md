@@ -14,9 +14,33 @@ notes to `## v<version>` for the GitHub Release and leaves a fresh empty
 
 ### New
 
+- PASADA now checks each record's edit history at startup and in Refresh DB.
+  Records whose history shows `BALSAHAN` before becoming `TIMALAN BALSAHAN`
+  are restored to `BALSAHAN` and logged as `ADDRESS_HISTORY_FIX`.
+- Bulk Excel, CSV, DOCX, and database merge imports now expand address
+  shortcuts.
+- AppStream metadata now ships inside the Linux AppImage.
+- The release workflow can sign Windows installers with Authenticode when the
+  certificate secrets are provided.
+
 ### Changed
 
+- Quick PIN hashes now use salted PBKDF2-HMAC-SHA256. Existing SHA-256 PINs
+  still unlock once and upgrade in place after a correct entry.
+- Quick PIN must be digits only.
+- WebKit browser tests now gate a release, and the Windows install smoke check
+  searches the uninstall registry and retries before it reports a failure.
+- Release docs list the optional Windows signing secrets and AppStream setup.
+
 ### Fixed
+
+- Records with a history of plain `BALSAHAN` no longer stay stuck as
+  `TIMALAN BALSAHAN`. Genuine Timalan Balsahan records stay unchanged.
+- Imported addresses no longer skip the shortcut map.
+- `AUDIT.md` no longer says login lockout resets on restart; the lockout is
+  stored in SQLite and survives restarts.
+- The old PIN storage weakness is closed: salted PBKDF2 replaces bare SHA-256,
+  while old saved PINs migrate safely.
 
 ## v0.82.26
 

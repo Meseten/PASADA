@@ -689,6 +689,77 @@ def test_address_abbreviation_expansion():
     target3b = next(r for r in records3b if r["sbn_no"].startswith("ADR-003"))
     assert target3b["address"] == "BALSAHAN, NAIC, CAVITE"
 
+def test_balsahan_history_repair_only_touches_balsahan_changed_records():
+    """Records whose edit history shows BALSAHAN before becoming TIMALAN
+    BALSAHAN must be restored to BALSAHAN. Genuine Timalan Balsahan records
+    and records with no BALSAHAN history must stay unchanged.
+    """
+    import json as _json
+    from main import repair_balsahan_addresses_from_history
+
+    token = get_auth_token()
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 1. A record that used to be BALSAHAN, then became TIMALAN BALSAHAN.
+    client.post("/franchise/", json={
+        "sbn_no": "HIS-001", "operator_name": "BALSAHAN HISTORY",
+        "address": "TIMALAN BALSAHAN", "motor_no": "HS-M1", "chassis_no": "HS-C1",
+        "make": "HONDA", "plate_no": "HS-111", "route": "NPTODA"
+    }, headers=headers)
+    r1 = next(r for r in client.get("/franchise/route/NPTODA", headers=headers).json()
+              if r["sbn_no"].startswith("HIS-001"))
+
+    # 2. A genuine Timalan Balsahan record with old Timalan history.
+    client.post("/franchise/", json={
+        "sbn_no": "HIS-002", "operator_name": "GENUINE TIMALAN",
+        "address": "TIM.BALSAHAN", "motor_no": "HS-M2", "chassis_no": "HS-C2",
+        "make": "HONDA", "plate_no": "HS-222", "route": "NPTODA"
+    }, headers=headers)
+    r2 = next(r for r in client.get("/franchise/route/NPTODA", headers=headers).json()
+              if r["sbn_no"].startswith("HIS-002"))
+
+    db = TestingSessionLocal()
+    rec1 = db.query(FranchiseRecord).filter(FranchiseRecord.id == r1["id"]).first()
+    rec2 = db.query(FranchiseRecord).filter(FranchiseRecord.id == r2["id"]).first()
+    # Simulate the old bug: the stored address is now TIMALAN BALSAHAN, but
+    # an earlier edit snapshot carries the plain BALSAHAN address.
+    rec1.address = "TIMALAN BALSAHAN, NAIC, CAVITE"
+    db.add(AuditLog(
+        clerk_name="TEST ADMIN", action="EDIT_RECORD", target_id=rec1.id,
+        target_route="NPTODA", details="old edit",
+        before_values=_json.dumps({"address": "BALSAHAN, NAIC, CAVITE", "sbn_no": rec1.sbn_no}),
+    ))
+    # The genuine record also has an edit snapshot, but its old address was
+    # TIMALAN BALSAHAN, not plain BALSAHAN.
+    rec2.address = "TIMALAN BALSAHAN, NAIC, CAVITE"
+    db.add(AuditLog(
+        clerk_name="TEST ADMIN", action="EDIT_RECORD", target_id=rec2.id,
+        target_route="NPTODA", details="old edit",
+        before_values=_json.dumps({"address": "TIMALAN BALSAHAN, NAIC, CAVITE", "sbn_no": rec2.sbn_no}),
+    ))
+    db.commit()
+    db.close()
+
+    fixed = repair_balsahan_addresses_from_history(TestingSessionLocal())
+    assert fixed >= 1
+
+    records = client.get("/franchise/route/NPTODA", headers=headers).json()
+    fixed_row = next(r for r in records if r["sbn_no"].startswith("HIS-001"))
+    genuine_row = next(r for r in records if r["sbn_no"].startswith("HIS-002"))
+    assert fixed_row["address"] == "BALSAHAN, NAIC, CAVITE"
+    assert genuine_row["address"] == "TIMALAN BALSAHAN, NAIC, CAVITE"
+
+    # Running again changes nothing (idempotent).
+    assert repair_balsahan_addresses_from_history(TestingSessionLocal()) == 0
+
+    db = TestingSessionLocal()
+    fix_log = db.query(AuditLog).filter(
+        AuditLog.action == "ADDRESS_HISTORY_FIX", AuditLog.target_id == r1["id"]
+    ).first()
+    db.close()
+    assert fix_log is not None
+    assert "BALSAHAN" in fix_log.details
+
 # --- CHANGE MOTOR AUTO-DATE TOGGLE (Settings default OFF) ---
 def test_change_motor_auto_date_off_keeps_date():
     """Kapag OFF ang auto-date toggle (default), pag papalit ng motor specs

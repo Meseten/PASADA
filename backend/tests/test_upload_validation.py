@@ -121,6 +121,32 @@ def test_upload_bulk_valid_layout_imports():
     assert any(r["sbn_no"].startswith("BAT-900") and r["operator_name"] == "JUAN DRILL" for r in verify)
 
 
+def test_upload_bulk_expands_address_shortcuts_without_wrong_balsahan():
+    token = get_token()
+    headers = {"Authorization": f"Bearer {token}"}
+
+    buf = _xlsx_bytes(
+        ["SBN", "NAME", "ADDRESS", "MOTOR NO.", "CHASSIS NO.", "MAKE", "PLATE NO.", "RENEWAL DATE"],
+        [
+            ["BAT-901", "PAL SHORTCUT", "PAL.CENTRAL", "M-901", "C-901", "HONDA", "901-AAA", "2026-01-15"],
+            ["BAT-902", "BALSAHAN LOCAL", "BALSAHAN, NAIC, CAVITE", "M-902", "C-902", "HONDA", "902-AAA", "2026-01-15"],
+        ],
+    )
+    res = client.post(
+        "/upload/bulk/BATODA",
+        files={"files": ("address_import.xlsx", buf, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        headers=headers,
+    )
+    assert res.status_code == 200
+    assert res.json()["errors"] == []
+
+    rows = client.get("/franchise/route/BATODA", headers=headers).json()
+    pal = next(r for r in rows if r["sbn_no"].startswith("BAT-901"))
+    bal = next(r for r in rows if r["sbn_no"].startswith("BAT-902"))
+    assert pal["address"] == "PALANGUE CENTRAL"
+    assert bal["address"] == "BALSAHAN, NAIC, CAVITE"
+
+
 def test_upload_bulk_requires_auth():
     buf = _xlsx_bytes(["SBN", "NAME"], [["X-1", "Y"]])
     res = client.post(

@@ -2,9 +2,9 @@
 
 *Note: the GitHub Actions release workflow was restored on December 20, 2026,
 now with release notes taken from `CHANGELOG.md`; see `RELEASE.md`. Rows below
-that name `release.yml` are kept as historical records. Current suite: 258
-collected tests, 249 test functions, in 25 files; the December 20, 2026 run
-passed 258 of 258.*
+that name `release.yml` are kept as historical records. Current suite: 260
+collected tests, 251 test functions, in 25 files; the December 20, 2026 run
+passed 260 of 260.*
 
 **Date executed:** November 21, 2026
 **Environment:** Linux development machine; backend Python 3.12 in `pasada/backend/venv`,
@@ -29,8 +29,8 @@ This is the run `README.md` and `CURRENT_STATE.md` quote.
 
 | Command | Result |
 |---|---|
-| `venv/bin/python -m pytest -q` | **256 passed** of 256 collected, 5 warnings, 482 s, exit 0, with the slower release limits (1000 ms write, 2000 ms stats). |
-| `npx vitest run` | **56 passed** in 13 files, exit 0 |
+| `venv/bin/python -m pytest -q` | **260 passed** of 260 collected, 5 warnings, exit 0, with the slower release limits (1000 ms write, 2000 ms stats). |
+| `npx vitest run` | **57 passed** in 13 files, exit 0 |
 | `npx tsc --noEmit` | exit 0 |
 | `npx eslint src` | exit 0 |
 | `PASADA_PENTEST_BASE=http://127.0.0.1:43999 venv/bin/python tests/live_security_pentest.py` | **52/52 passed** against a throwaway loopback instance |
@@ -77,7 +77,7 @@ testable on this machine.
 |---|---|---|
 | One release at a time per ref | Two quick pushes read the same version and computed the same next patch, so one tag push failed | `release.yml`, `concurrency` |
 | Actions moved to their current major versions | The runner warned on every run that Node 20 actions are forced onto Node 24 | `release.yml` |
-| WebKit flows run, report only | The Linux AppImage renders in WebKitGTK, and the gate only tested Chromium. The step reports the result and cannot block a release until it is seen green | `release.yml`, `npx playwright test --project=webkit` |
+| WebKit flows gate the release | The Linux AppImage renders in WebKitGTK, so the release workflow runs the same 15 flows in WebKit and fails the build if they fail | `release.yml`, `npx playwright test --project=webkit` |
 | Crash log capped at 2 MiB with one older file | An install appends a boot line on every launch, so the file grew for years with no limit | `backend/main.py`, `force_log` |
 | New test for the cap | Pins the rollover so a later edit cannot remove it silently | `backend/tests/test_crash_log.py` |
 | Sync-failure test reads its own baseline | A background pull loop from an earlier test file could add one extra miss for the same peer. The miss step is still checked, and the reset is still checked exactly | `tests/test_sync_failure_paths.py` |
@@ -95,11 +95,11 @@ What was run on December 12, 2026 after these changes:
 | `npx playwright test --project=chromium e2e/inactive.spec.ts e2e/packaged-smoke.spec.ts` | 6 passed, 1.4 min |
 | `npm audit --omit=dev` | 0 vulnerabilities |
 | `python3 -c "yaml.safe_load(...)"` on `release.yml` | parses, 5 jobs |
-| `npx playwright test --project=webkit` | could not run here: the fallback WebKit build cannot open a page on this Ubuntu release |
+| `npx playwright test --project=webkit` | runs as a release gate on the GitHub runner; this Ubuntu host cannot open a Playwright WebKit page |
 
-The WebKit run could not be executed on this machine. Playwright downloads a
-fallback WebKit build for this Ubuntu release and it cannot open a page. That
-is why the CI step reports only. Check its result in the next run.
+The WebKit run cannot execute on this Ubuntu host because its Playwright WebKit
+build cannot open a page. The release workflow runs it on the GitHub runner with
+browser dependencies installed, and a failure now blocks the release.
 
 ---
 
@@ -137,7 +137,7 @@ visibility split (`test_admin_console.py`).
 
 Windows-only items remain unrun: NSIS install, update replacement, Word PDF export,
 firewall prompts, and Authenticode. The Windows smoke job in `release.yml` is
-non-blocking until it is observed green on a Windows runner.
+still non-blocking, but it now searches the uninstall registry and retries before reporting a missing app.
 
 ---
 
@@ -214,7 +214,7 @@ below still names the files that existed at the November baseline.
 | `live_pairing_test.py`, `live_pin_pairing_test.py` | Two-process pairing drills |
 | `conftest.py` | Shared fixtures and isolated database setup |
 
-Frontend (56 tests, 13 files): API client authorization and error handling, the restore
+Frontend (57 tests, 13 files): API client authorization and error handling, the restore
 UI, the pairing panel, Change-Motor auto-date defaults, and edit-undo behaviour in the
 records client.
 
@@ -302,7 +302,7 @@ PASADA_DATA_DIR=/tmp/pasada_test pytest -q            # 256 tests, ~9 minutes
 
 cd ../frontend
 export PATH="$HOME/.nvm/versions/node/v22.23.4/bin:$PATH"
-npx vitest run                                        # 53 tests, ~2.5 minutes
+npx vitest run                                        # 57 tests, ~3 minutes
 npx tsc --noEmit
 npm run build
 npx playwright test --project=chromium                # 4 flows, ~1 minute

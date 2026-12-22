@@ -248,6 +248,18 @@ async def lifespan(app: FastAPI):
             seed_db.close()
     except Exception as e:
         force_log(f"Route fact seeding deferred: {e}")
+    # Balsahan history repair: fix records whose old address history shows
+    # BALSAHAN was rewritten to TIMALAN BALSAHAN by the old shortcut map.
+    try:
+        repair_db = SessionLocal()
+        try:
+            fixed_addresses = repair_balsahan_addresses_from_history(repair_db)
+            if fixed_addresses:
+                force_log(f"Address history repair fixed {fixed_addresses} Balsahan record(s).")
+        finally:
+            repair_db.close()
+    except Exception as e:
+        force_log(f"Address history repair deferred: {e}")
     threading.Thread(target=automated_background_tasks, daemon=True).start()
     def safe_sync():
         try:
@@ -1023,6 +1035,92 @@ def expand_address_abbreviations(address: Optional[str]) -> str:
         expanded = f"{expanded}, NAIC, CAVITE"
     return expanded
 
+def clean_imported_address(address: Optional[str]) -> str:
+    """Normalize an address that comes from an import file or uploaded DB."""
+    if address is None or str(address).strip() == "":
+        return ""
+    return expand_address_abbreviations(str(address).strip().upper())
+
+
+def _address_key(address: Optional[str]) -> str:
+    """Compare barangay text without the local suffix or repeated spaces."""
+    value = re.sub(r"[\s,]+", " ", str(address or "").strip().upper()).strip()
+    suffix = "NAIC CAVITE"
+    if value.endswith(" " + suffix):
+        value = value[: -(len(suffix) + 1)].strip()
+    return value
+
+
+def _has_local_address_suffix(address: Optional[str]) -> bool:
+    value = re.sub(r"[\s,]+", " ", str(address or "").strip().upper()).strip()
+    return value.endswith(" NAIC CAVITE")
+
+
+def repair_balsahan_addresses_from_history(db: Session) -> int:
+    """Restore records whose history shows BALSAHAN changed to TIMALAN BALSAHAN.
+
+    BALSAHAN (PSGC 0402115002) and TIMALAN BALSAHAN (PSGC 0402115031) are two
+    different Naic barangays. An old address shortcut map rewrote a plain
+    BALSAHAN entry into TIMALAN BALSAHAN on save. New saves are fixed, and this
+    function reads each record's edit history snapshots and changes back only
+    records whose earlier address was plain BALSAHAN. Genuine Timalan Balsahan
+    records have no BALSAHAN snapshot, so they stay unchanged.
+    """
+    candidates = [
+        r for r in db.query(FranchiseRecord).all()
+        if _address_key(r.address) == "TIMALAN BALSAHAN"
+    ]
+    if not candidates:
+        return 0
+
+    candidate_ids = [r.id for r in candidates]
+    had_plain_balsahan = set()
+    logs = db.query(AuditLog).filter(
+        AuditLog.target_id.in_(candidate_ids),
+        AuditLog.before_values.isnot(None),
+    ).all()
+    for log_row in logs:
+        try:
+            snapshot = json.loads(log_row.before_values)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(snapshot, dict):
+            continue
+        if _address_key(snapshot.get("address")) == "BALSAHAN":
+            had_plain_balsahan.add(log_row.target_id)
+
+    fixed = 0
+    for record in candidates:
+        if record.id not in had_plain_balsahan:
+            continue
+        old_address = record.address
+        new_address = "BALSAHAN, NAIC, CAVITE" if _has_local_address_suffix(old_address) else "BALSAHAN"
+        record.address = new_address
+        record.updated_at = get_pht_now()
+        db.add(AuditLog(
+            clerk_name="SYSTEM",
+            action="ADDRESS_HISTORY_FIX",
+            target_id=str(record.id),
+            target_route=record.route or "",
+            details=(
+                f"Address changed from {old_address} to {new_address}: "
+                "record history shows BALSAHAN before, which is a different barangay "
+                "from Timalan Balsahan."
+            ),
+            operator_name=record.operator_name,
+            sbn_no=record.sbn_no,
+            field_changed="ADDRESS",
+            old_value=old_address,
+            new_value=new_address,
+            ip_or_source="HISTORY_REPAIR",
+        ))
+        fixed += 1
+
+    if fixed:
+        db.commit()
+        clear_api_caches()
+    return fixed
+
 def get_toda_summary_data(db: Session):
     global _TODA_SUMMARY_CACHE
     if time.time() - _TODA_SUMMARY_CACHE["time"] < 60 and _TODA_SUMMARY_CACHE["data"]:
@@ -1760,6 +1858,7 @@ def refresh_database(current_user: User = Depends(get_current_user), db: Session
     # The refresh rewrites SBNs, clears bad dates and merges duplicates across
     # the whole registry in one pass. Too sweeping for a clerk's normal day.
     require_admin(current_user)
+    fixed_balsahan = repair_balsahan_addresses_from_history(db)
     all_records = db.query(FranchiseRecord).filter(FranchiseRecord.is_deleted == False).all()
     route_sbn_map = {}
     deleted_count = 0
@@ -1836,10 +1935,11 @@ def refresh_database(current_user: User = Depends(get_current_user), db: Session
     db.commit()
     invalidate_ml_cache() 
     clear_api_caches()
-    log_action(db, get_full_name(current_user), "REFRESH_DB", "0", "ALL", f"Fixed wrong dates and route names, and removed {deleted_count} duplicate entries.")
+    log_action(db, get_full_name(current_user), "REFRESH_DB", "0", "ALL", f"Fixed wrong dates and route names, repaired {fixed_balsahan} address(es) from history, and removed {deleted_count} duplicate entries.")
+    fixed_note = f" Repaired {fixed_balsahan} Balsahan address(es) from record history." if fixed_balsahan else ""
     return {
         "status": "success",
-        "message": f"Finished. Removed {deleted_count} duplicate records. Remaining records: {len(route_sbn_map)}."
+        "message": f"Finished. Removed {deleted_count} duplicate records. Remaining records: {len(route_sbn_map)}.{fixed_note}"
     }
 
 @app.post("/signup")
@@ -3705,7 +3805,7 @@ async def upload_database_file(file: UploadFile = File(...),
                     twin.valid_until = r.valid_until
                     twin.sbn_no = format_sbn_with_year(base_sbn, r.issue_date, is_vac)
                 twin.operator_name = twin.operator_name or r.operator_name
-                twin.address = twin.address or r.address
+                twin.address = twin.address or clean_imported_address(r.address)
                 twin.motor_no = twin.motor_no or r.motor_no
                 twin.chassis_no = twin.chassis_no or r.chassis_no
                 twin.make = twin.make or r.make
@@ -3717,7 +3817,7 @@ async def upload_database_file(file: UploadFile = File(...),
 
             new_record = FranchiseRecord(
                 id=r.id, sbn_no=format_sbn_with_year(r.sbn_no, r.issue_date, is_vac), operator_name=r.operator_name,
-                address=r.address, motor_no=r.motor_no, chassis_no=r.chassis_no,
+                address=clean_imported_address(r.address), motor_no=r.motor_no, chassis_no=r.chassis_no,
                 make=r.make, plate_no=r.plate_no, route=alias_route(r.route),
                 driving_route=r.driving_route, issue_date=r.issue_date,
                 valid_until=r.valid_until, is_active=r.is_active,
@@ -4535,14 +4635,14 @@ async def upload_bulk_files(
                             
                             if force_overwrite:
                                 if name and str(name).strip(): existing_record.operator_name = str(name).strip().upper()
-                                if address and str(address).strip(): existing_record.address = str(address).strip().upper()
+                                if address and str(address).strip(): existing_record.address = clean_imported_address(address)
                                 if make and str(make).strip(): existing_record.make = str(make).strip().upper()
                                 if clean_plate and str(clean_plate).strip(): existing_record.plate_no = str(clean_plate).strip().upper()
                                 if chassis and str(chassis).strip(): existing_record.chassis_no = str(chassis).strip().upper()
                                 if motor and str(motor).strip(): existing_record.motor_no = str(motor).strip().upper()
                             else:
                                 if name and str(name).strip(): existing_record.operator_name = str(name).strip().upper()
-                                existing_record.address = set_if_blank(existing_record.address, address)
+                                existing_record.address = set_if_blank(existing_record.address, clean_imported_address(address))
                                 existing_record.make = set_if_blank(existing_record.make, make)
                                 existing_record.plate_no = set_if_blank(existing_record.plate_no, clean_plate)
                                 existing_record.chassis_no = set_if_blank(existing_record.chassis_no, chassis)
@@ -4552,7 +4652,7 @@ async def upload_bulk_files(
                         record = FranchiseRecord(
                             sbn_no=format_sbn_with_year(incoming_base_sbn, parsed_date, is_vacant),
                             operator_name=name.upper() if name else "",
-                            address=address.upper() if address else "", motor_no=motor.upper() if motor else "",
+                            address=clean_imported_address(address), motor_no=motor.upper() if motor else "",
                             plate_no=clean_plate.upper() if clean_plate else "", chassis_no=chassis.upper() if chassis else "",
                             make=make.upper() if make else "", route=route_name, driving_route="", 
                             issue_date=parsed_date, valid_until=datetime(parsed_date.year, 12, 31) if parsed_date else None,
@@ -4584,7 +4684,7 @@ async def upload_bulk_files(
                     if extracted['operator_name'] and str(extracted['operator_name']).strip():
                         existing_record.operator_name = str(extracted['operator_name']).strip().upper()
                     if extracted['address'] and str(extracted['address']).strip():
-                        existing_record.address = str(extracted['address']).strip().upper()
+                        existing_record.address = clean_imported_address(extracted['address'])
                     if extracted['make'] and str(extracted['make']).strip():
                         existing_record.make = str(extracted['make']).strip().upper()
                     if extracted.get('driving_route') and str(extracted['driving_route']).strip():
@@ -4611,7 +4711,7 @@ async def upload_bulk_files(
                         record = FranchiseRecord(
                             sbn_no=format_sbn_with_year(incoming_base_sbn, issue_date, is_vacant),
                             operator_name=extracted['operator_name'].upper() if extracted['operator_name'] else "",
-                            address=extracted['address'].upper() if extracted['address'] else "",
+                            address=clean_imported_address(extracted['address']),
                             motor_no=extracted['motor_no'].upper() if extracted['motor_no'] else "",
                             plate_no=clean_plate.upper() if clean_plate else "",
                             chassis_no=extracted['chassis_no'].upper() if extracted['chassis_no'] else "",

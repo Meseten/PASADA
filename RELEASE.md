@@ -1,12 +1,13 @@
 # Releasing PASADA
 
-*Current version: 0.82.25 (December 20, 2026). The version record and the
+*Current version: 0.82.26 (December 20, 2026). The version record and the
 software counts are listed in `CURRENT_STATE.md` in the repository root.*
 
 **Do not reuse a published version.** The `v0.82.22` release was the old
 automated build. `v0.82.24` carries the 0.82.23 template, preview, and
-dashboard fixes. `v0.82.25` carries the release docs review. The next push
-to `main` releases `0.82.26`. Check `git tag --list "v<version>"` and
+dashboard fixes. `v0.82.25` carries the release docs review. `v0.82.26`
+carries the Quick PIN and Balsahan address fixes. The next push to `main`
+releases `0.82.27`. Check `git tag --list "v<version>"` and
 `gh release view "v<version>"` before you build. If either already exists,
 pick the next version.
 
@@ -162,6 +163,18 @@ uses this same spec and the same copy step (`.github/workflows/release.yml`,
 layout.
 
 ## 3. Build and sign the Tauri app
+
+Optional Windows Authenticode signing: add repository secrets
+`WINDOWS_CERTIFICATE_PFX_BASE64` (base64 of the `.pfx` file) and
+`WINDOWS_CERTIFICATE_PASSWORD`. When present, the release workflow imports
+the certificate and lets Tauri sign the Windows binaries and installers with
+SHA-256. Without them the build still publishes with the updater signature
+only, and SmartScreen can warn users.
+
+AppStream metadata for the Linux AppImage lives at
+`frontend/src-tauri/appstream/com.pasada.desktop.appdata.xml`. The Linux job
+runs `node frontend/scripts/stamp-appstream.mjs` before the build so the
+release version is current, and installs `appstream` for validation.
 
 The updater refuses unsigned bundles, so the signing variables are mandatory.
 Without them the build succeeds but produces no `.sig` files, and step 4
@@ -368,9 +381,11 @@ ISO/IEC 25010 release view and sign-off block, is `docs/WINDOWS_UAT.md`.
 3. **Code signing.** `tauri.conf.json` has no Authenticode configuration, so
    installers are unsigned and SmartScreen shows "Windows protected your PC".
    For production, buy an OV or EV certificate (or use Azure Trusted Signing),
-   add `bundle.windows.certificateThumbprint` plus `digestAlgorithm`, and pass
-   the certificate through the repository secrets for the release workflow.
-   Signing also stops antivirus products from quarantining the installer.
+   add the `WINDOWS_CERTIFICATE_PFX_BASE64` and
+   `WINDOWS_CERTIFICATE_PASSWORD` repository secrets. The workflow imports the
+   certificate and sets `bundle.windows.certificateThumbprint`,
+   `digestAlgorithm`, and `timestampUrl` automatically. Signing also stops
+   antivirus products from quarantining the installer.
 4. **WebView2.** The default `downloadBootstrapper` needs internet during
    install. If any office PC is offline, switch to `offlineInstaller` and
    accept an installer roughly 150 MB larger.

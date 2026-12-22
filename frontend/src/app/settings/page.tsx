@@ -29,7 +29,7 @@ import {
 import { API_URL, fetchWithAuth } from "@/lib/api";
 import { readAutoChangeMotorDate, readSavePreview, writeAutoChangeMotorDate, writeSavePreview } from "@/lib/record-prefs";
 import { useStoredString } from "@/lib/client-store";
-import { removePin, savePin, verifyPin } from "@/lib/pin-lock";
+import { PIN_MIN_LENGTH, PIN_PATTERN, removePin, savePin, verifyPin } from "@/lib/pin-lock";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -637,8 +637,8 @@ export default function Settings() {
 
   const handleSetPin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newPin.length < 4) {
-      showToast("PIN must be at least 4 characters.", "error");
+    if (newPin.length < PIN_MIN_LENGTH || !PIN_PATTERN.test(newPin)) {
+      showToast(`PIN must be ${PIN_MIN_LENGTH} or more digits only.`, "error");
       return;
     }
     if (newPin !== confirmPin) {
@@ -1455,12 +1455,13 @@ export default function Settings() {
                         {hasPin ? "Enter New PIN" : "Create Security PIN (4+ Digits)"}
                       </label>
                       <input 
-                        id="pin-new"
-                        type="password" 
-                        value={newPin} 
-                        onChange={(e) => setNewPin(e.target.value)} 
-                        placeholder="• • • •" 
-                        autoComplete="new-password"
+                                                  id="pin-new"
+                          type="password" 
+                          inputMode="numeric"
+                          value={newPin} 
+                          onChange={(e) => setNewPin(e.target.value)} 
+                          placeholder="• • • •" 
+                          autoComplete="new-password"
                         className="w-full bg-background border border-border shadow-sm rounded-lg px-4 py-3 text-center text-lg font-mono font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-blue-500" 
                         required 
                       />
@@ -1472,6 +1473,7 @@ export default function Settings() {
                       <input
                         id="pin-confirm"
                         type="password"
+                        inputMode="numeric"
                         value={confirmPin}
                         onChange={(e) => setConfirmPin(e.target.value)}
                         placeholder="Type the new PIN again"
@@ -1941,7 +1943,7 @@ export default function Settings() {
           </DialogHeader>
           <div className="space-y-2">
             <Label htmlFor="remove-pin-current">Current PIN</Label>
-            <Input id="remove-pin-current" type="password" value={removePinDraft} autoComplete="off"
+            <Input                         id="remove-pin-current" type="password" inputMode="numeric" value={removePinDraft} autoComplete="off"
               aria-label="Current PIN for removal"
               onChange={(e) => { setRemovePinDraft(e.target.value); setRemovePinError(""); }}
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void handleConfirmRemovePin(); } }} />

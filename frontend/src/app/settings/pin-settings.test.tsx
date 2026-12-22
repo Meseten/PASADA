@@ -18,7 +18,7 @@ vi.mock("./UpdateCard", () => ({ default: () => null }))
 vi.mock("@/components/sync/PairingPanel", () => ({ default: () => null }))
 
 import Settings from "./page"
-import { hashPin, savePin } from "@/lib/pin-lock"
+import { PIN_STORAGE_KEY, savePin, verifyPin } from "@/lib/pin-lock"
 
 const ok = (body: unknown = {}) => ({ ok: true, status: 200, json: async () => body })
 
@@ -53,11 +53,21 @@ describe("Quick PIN settings", () => {
     expect(localStorage.getItem("pasada_pin")).toBeNull()
     expect(await screen.findByText(/two PIN entries do not match/i)).toBeTruthy()
 
+    await user.clear(newField)
+    await user.type(newField, "12ab")
+    await user.clear(confirmField)
+    await user.type(confirmField, "12ab")
+    await user.click(screen.getByRole("button", { name: /Enable PIN Protection/i }))
+    expect(await screen.findByText(/digits only/i)).toBeTruthy()
+    expect(localStorage.getItem(PIN_STORAGE_KEY)).toBeNull()
+
+    await user.clear(newField)
+    await user.type(newField, "1234")
     await user.clear(confirmField)
     await user.type(confirmField, "1234")
     await user.click(screen.getByRole("button", { name: /Enable PIN Protection/i }))
-    const expected = await hashPin("1234")
-    await waitFor(() => expect(localStorage.getItem("pasada_pin")).toBe(expected))
+    await waitFor(() => expect(localStorage.getItem(PIN_STORAGE_KEY)).toMatch(/^pbkdf2-sha256\$/))
+    expect(await verifyPin("1234")).toBe(true)
     expect(await screen.findByText("PIN Protection Active")).toBeTruthy()
   })
 
@@ -73,14 +83,28 @@ describe("Quick PIN settings", () => {
     await user.type(newField, "5678")
     await user.type(confirmField, "5678")
     await user.click(screen.getByRole("button", { name: /Update PIN/i }))
-    expect(await screen.findByText(/Current PIN is incorrect/i)).toBeTruthy()
+    expect(await screen.findByText(/Current PIN is incorrect/i, {}, { timeout: 10000 })).toBeTruthy()
     expect(localStorage.getItem("pasada_pin")).toBe(oldHash)
 
     await user.clear(currentField)
     await user.type(currentField, "1234")
     await user.click(screen.getByRole("button", { name: /Update PIN/i }))
-    const expected = await hashPin("5678")
-    await waitFor(() => expect(localStorage.getItem("pasada_pin")).toBe(expected))
+    await waitFor(() => expect(localStorage.getItem(PIN_STORAGE_KEY)).not.toBe(oldHash), { timeout: 8000 })
+    expect(await verifyPin("5678")).toBe(true)
+    expect(await verifyPin("1234")).toBe(false)
+  })
+
+  it("upgrades an old SHA-256 PIN after a correct entry", async () => {
+    const legacy = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("1234"))))
+      .map((b) => b.toString(16).padStart(2, "0")).join("")
+    localStorage.setItem(PIN_STORAGE_KEY, legacy)
+
+    expect(await verifyPin("1234")).toBe(true)
+    const upgraded = localStorage.getItem(PIN_STORAGE_KEY)
+    expect(upgraded).toMatch(/^pbkdf2-sha256\$/)
+    expect(upgraded).not.toBe(legacy)
+    expect(await verifyPin("1234")).toBe(true)
+    expect(await verifyPin("0000")).toBe(false)
   })
 
   it("needs the current PIN typed again before removal", async () => {
@@ -91,7 +115,7 @@ describe("Quick PIN settings", () => {
     const field = await screen.findByLabelText("Current PIN for removal")
     await user.type(field, "0000")
     await user.click(screen.getByRole("button", { name: "Remove PIN" }))
-    expect(await screen.findByText(/Incorrect PIN\. The PIN was not removed/i)).toBeTruthy()
+    expect(await screen.findByText(/Incorrect PIN\. The PIN was not removed/i, {}, { timeout: 10000 })).toBeTruthy()
     expect(localStorage.getItem("pasada_pin")).not.toBeNull()
 
     await user.type(field, "1234")
