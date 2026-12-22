@@ -14,6 +14,14 @@ notes to `## v<version>` for the GitHub Release and leaves a fresh empty
 
 ### New
 
+### Changed
+
+### Fixed
+
+## v0.82.28
+
+### New
+
 - The Linux AppImage now carries `PASADA.appdata.xml` under
   `usr/share/metainfo`, which matches the filename the AppImage tool expects.
 
