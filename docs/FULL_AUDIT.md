@@ -88,7 +88,7 @@ air-gapped deployment and are recorded in `THREAT_MODEL.md` §5-6.
 raises 403 for any non-Admin. The counts below were grepped from `main.py` and match
 `THREAT_MODEL.md` exactly.
 
-### Hard-gated — Admin only, `require_admin` (14 endpoints)
+### Hard-gated — Admin only, `require_admin` (15 endpoints)
 
 | # | Endpoint | What it truly protects |
 |---|----------|------------------------|
@@ -106,6 +106,7 @@ raises 403 for any non-Admin. The counts below were grepped from `main.py` and m
 | 12 | `GET /admin/audit-overview` | The audit log overview itself. |
 | 13 | `POST /upload/database` | Merging a whole database file — the most destructive import. |
 | 14 | `POST /restore/database` | Full database restore from a backup file. |
+| 15 | `PUT /settings` | Changing the MTOP signatory name. Admin only since December 2026. |
 
 ### Two-key — needs a *second* active Admin via the approval queue (4 actions)
 
