@@ -2,7 +2,7 @@
 
 Full audit of backend, frontend, security, and data security, performed with the antislop UI rules (knowledge.md), the security-review checklist, and the web quality audit checklist. Every finding below was either fixed in this pass or is listed as a known limitation with its reason. The Delivery Gate report is at the end.
 
-## 0. Current state (November 21, 2026)
+## 0. Current state (December 28, 2026)
 
 Sections 1 to 11 below are dated records, kept in the order they were written. This
 block states what is true now. The full table, with the command behind each value,
@@ -10,11 +10,11 @@ is in `CURRENT_STATE.md`.
 
 | Item | Value |
 |---|---|
-| Application version | 0.82.20 |
+| Application version | 0.82.29 |
 | HTTP endpoints | 89 (41 GET, 35 POST, 10 PUT, 3 DELETE) |
-| Backend tests | 251 test functions (260 collected), in 25 files |
+| Backend tests | 254 test functions (260 collected), in 25 files |
 | Frontend tests | 57, in 13 files |
-| `main.py` | 5,860 lines |
+| `main.py` | 6,284 lines |
 
 The endpoint figure was reported as 82 in an earlier draft of this review, then as 81.
 The 82 came from a grep that also matched the `@app.middleware("http")` decorator; the
@@ -107,7 +107,7 @@ Second review of the sync/update surfaces, with live end-to-end tests:
 | Finding | Fix |
 |---------|-----|
 | The pull signature was verified against the caller's IP, but callers sign the IP they ADDRESS (the peer's LAN address). Verified live: two machines on one office network would every time get 403 and sync would silently never run. | The server now verifies the signature against the hosts it answers for (its own LAN IP plus loopback names). A signature over any other address fails closed even with the correct secret (`test_pull_signature_rejects_unaddressed_host`). |
-| The backend bound loopback only by default, which made LAN discovery and pull unreachable between real machines: the office would see "Connected computers: 1" forever. | The API now binds the LAN by default again. This is safe now: every pull requires a fresh HMAC signature over the addressed host, timestamp, and one-time nonce, and the pull response strips password and answer hashes. `PASADA_API_HOST` still pins a specific interface where wanted. |
+| The backend bound loopback only by default, which made LAN discovery and pull unreachable between real machines: the office would see "Connected computers: 1" forever. | The API now binds the LAN by default again. This is safe now: every pull requires a fresh HMAC signature over the addressed host, timestamp, and one-time nonce, and the pull response is encrypted, so account rows (including the bcrypt hash) and records travel only inside the AES-256-GCM envelope. Security-answer hashes stay stripped. `PASADA_API_HOST` still pins a specific interface where wanted. |
 | Discovery broadcasts could be replayed: a captured (valid) payload re-sent later would re-add a peer. | Broadcast nonces are now remembered for the freshness window; repeats are dropped (`test_broadcast_replay_rejected`). Pull requests already had their own replay cache. |
 | "Prepare in background" was a stored preference with no behavior behind it. | New `prepare_app_update` Tauri command downloads and signature-verifies the update without installing; `install_app_update` reuses the prepared bytes so Install finishes without a second download. The card shows live states (preparing, ready, fallback note on failure). (The preference itself was relabeled "Install immediately" in the follow-up pass below, because the old name described the mechanism instead of the outcome.) |
 | The daily KPI trend was changed during the first pass to a rolling 7-day window. | Reverted to the office's original design: all-time records bucketed by weekday (Mon through Sun), with a comment in the code so it is not "fixed" again by mistake. |
@@ -173,9 +173,9 @@ Live verification of this pass: scratch stack on 43889 signed in as the test acc
 ## 7. Verified-good (no change needed)
 
 - Passwords: bcrypt via passlib; no plaintext or hash in logs or responses.
-- Login: 5-attempt lockout for 15 minutes, in-memory, lockout events audited; failed responses stay generic.
+- Login: 5-attempt lockout for 15 minutes; the lock is mirrored to SQLite so it survives a restart (see item 4 below), lockout events audited; failed responses stay generic.
 - Signup: closes permanently after first account; role forced to Clerk.
-- LAN sync: per-installation cluster secret required on both broadcast and pull; `password_hash` stripped from synced users.
+- LAN sync: per-installation cluster secret required on both broadcast and pull; password hashes travel only inside the signed, encrypted pull. Security-answer hashes never leave the machine that set them.
 - JWT: HS256 with a per-installation random secret file (gitignored); 30-day expiry; 401 handling clears session client-side.
 - Tauri CSP is strict (self + loopback + GitHub updater endpoints); updater verifies minisign signatures.
 - Data security: SQLite lives outside the install directory; exports/backups are explicit user actions; the mass-export and DB-backup endpoints require auth.
@@ -225,7 +225,7 @@ council assigns to one tricycle slot.
 |---------|-----|
 | User merging was a no-op at runtime: everything below an early `return` in `_merge_incoming_users` sat inside `_active_admin_count` at unreachable indentation, so no incoming account was ever merged (the "refuse" tests passed vacuously). | The function body was restructured into real merge logic; the four user-merge adoption tests now exercise the actual merge. `tests/test_user_management.py` wording updated to match the real behavior. |
 | A freshly wiped Windows machine that joined the cluster could overwrite existing accounts (role flips, auto-promotions such as a Clerk becoming Admin on sign-in) because the pull merge trusted any peer row that had a timestamp. | Every local account now carries `create_origin` (the fingerprint of the computer that created it). A reinstalled computer re-signing up with the same username produces a copy with a different origin, which the merge refuses to let steer role, password, or deactivation on any machine holding a copy from the original creation; it only fills in what is missing, so a clean reinstall stays blank instead of rewriting the office's accounts. Edits made on any computer keep the original origin and still propagate. Plus a last-admin stop: no merge can demote a machine's only active Admin. Verified by `tests/test_user_management.py::test_recreated_account_from_other_machine_cannot_take_over` and `...::test_bootstrapped_admin_keeps_bias_over_timestampless_peer`. _Note_: password reset PIN recovery stays answerable only on the computer that created the account (listed in Manage -> Cluster); if an office re-installs that creator machine, the new local install re-seeds origin and accounts on OTHER machines arrive as origin-locked copies. |
-| Same-SBN records stacked twice (12,246 rows vs ~6,123 real records) when two computers each held an imported copy. Pull rows now fuse into the local row by SBN. | Verified by `tests/test_sync_failure_paths.py::test_same_sbn_from_peer_fuses_instead_of_duplicating`. |
+| Same-SBN records stacked twice (12,246 rows vs ~6,123 real records) when two computers each held an imported copy. Pull rows now fuse into the local row by route and base SBN (the number without the year suffix), so the same SBN on two TODA lines stays two rows. | Verified by `tests/test_sync_failure_paths.py::test_same_sbn_from_peer_fuses_instead_of_duplicating`. |
 | Edits were irreversible - undo existed for deletes only. | Every record edit saves its full pre-edit values in the audit entry (`before_values`). Undo appears (a) as an Undo Changes button inside the success toast right after a save, and (b) as an Undo this edit button on each eligible entry in the record History dialog. The server refuses an undo when the old SBN is now used by another record, and says so in plain words. Backend: `PUT /api/operators/{id}/revert/{log_id}`; tests: `tests/test_edit_undo.py` (6) and frontend `TodaClient.edit-undo.test.tsx` (3). |
 | No UI to change account roles; roles were fixed at creation. | Role changes land in Manage Office Accounts as a dropdown on each account row (`PUT /users/set-role`). Self-change and last-active-admin demotion are refused. Audit-logged as `CHANGE_ROLE`, syncs to every computer. |
 | Restore/rename tickets existed as endpoints only, no UI, no way for clerks to say why. | Ticket filing UI carries an optional free-text reason; Admin rejections are the same. Covered in the manual, Chapter 9. |

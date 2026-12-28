@@ -3,16 +3,17 @@
 *Note: the GitHub Actions release workflow was restored on December 20, 2026,
 now with release notes taken from `CHANGELOG.md`; see `RELEASE.md`. Rows below
 that name `release.yml` are kept as historical records. Current suite: 260
-collected tests, 251 test functions, in 25 files; the December 20, 2026 run
+collected tests, 254 test functions, in 25 files; the December 28, 2026 run
 passed 260 of 260.*
 
 **Date executed:** November 21, 2026
 **Environment:** Linux development machine; backend Python 3.12 in `pasada/backend/venv`,
 frontend Node 22.23.4 with vitest 4.1.12; isolated `PASADA_DATA_DIR` under `/tmp` for
 every run, never the office database.
-**Version under test at the baseline:** 0.82.14. The current 0.82.20 re-run is in
-section 1B; the December 7 re-run and the November tables below are kept as
-historical records.
+**Version under test at the baseline:** 0.82.14. The 0.82.20 re-run is in
+section 1B; the December 28, 2026 run after the audit fixes is in section 1E.
+The December 7 re-run and the November tables below are kept as historical
+records.
 
 This document records what was actually executed, what each layer covers, and what is
 still unverified. It exists so a reader does not have to take "all tests pass" on trust:
@@ -20,12 +21,13 @@ the commands, timings, and counts below are from the runs of this date.
 
 ---
 
-## 1B. December 11, 2026 re-run (current)
+## 1B. December 11, 2026 re-run (historical)
 
 Executed on the same Linux machine against the 0.82.20 working tree, with the
 suite's own isolated data folder (`tests/conftest.py` sets a temporary
 `PASADA_DATA_DIR` when none is given, so the office database is never touched).
-This is the run `README.md` and `CURRENT_STATE.md` quote.
+The `README.md` and `CURRENT_STATE.md` figures now come from the December 28,
+2026 run in section 1E.
 
 | Command | Result |
 |---|---|
@@ -100,6 +102,26 @@ What was run on December 12, 2026 after these changes:
 The WebKit run cannot execute on this Ubuntu host because its Playwright WebKit
 build cannot open a page. The release workflow runs it on the GitHub runner with
 browser dependencies installed, and a failure now blocks the release.
+
+### 1E. December 28, 2026 re-run (current)
+
+Executed on the same Linux machine after the confirmed audit fixes, with the
+isolated `PASADA_DATA_DIR` that `tests/conftest.py` sets.
+
+| Command | Result |
+|---|---|
+| `PASADA_PERF_WRITE_LIMIT_MS=1000 PASADA_PERF_STATS_LIMIT_MS=2000 venv/bin/python -m pytest -q` | **260 passed** of 260, 5 warnings, exit 0 |
+| `npx eslint src` | exit 0 |
+| `npx tsc --noEmit` | exit 0 |
+| `npx vitest run` | **57 passed** in 13 files, exit 0 |
+| `npm run build` | exit 0 |
+| `npx playwright test --project=chromium` | **15 passed**, exit 0 |
+| `node frontend/scripts/check-versions.mjs` | exit 0, four fields at 0.82.29 |
+| `node frontend/scripts/cut-changelog.mjs --check` | exit 0, `Unreleased` has notes |
+
+The Playwright WebKit project did not run on this host. Its WebKit browser
+closes before it opens a page here, so the WebKit gate remains the GitHub
+runner's job, as recorded in section 1D.
 
 ---
 
@@ -181,11 +203,10 @@ clicks when it appeared late. Both are test-harness corrections, not product cha
 
 ---
 
-## 2. Backend inventory (December 12, 2026: 257 collected tests in 25 files)
+## 2. Backend inventory (25 files; 260 collected tests, 254 test functions)
 
-The current tree has 25 files and 248 test functions (257 collected). The new
-file is `test_inactive_export.py` (6 tests); the December 11 re-run in section 1B
-is the last full-suite result. The table
+The current tree has 25 files and 254 test functions (260 collected). In
+December the new file was `test_inactive_export.py` (6 tests). The table
 below still names the files that existed at the November baseline.
 
 | File | What it pins |
@@ -298,14 +319,14 @@ exit 0. Nothing was suppressed and no rule was disabled:
 ```bash
 cd pasada/backend
 source venv/bin/activate
-PASADA_DATA_DIR=/tmp/pasada_test pytest -q            # 256 tests, ~9 minutes
+PASADA_DATA_DIR=/tmp/pasada_test pytest -q            # 260 tests, ~9 minutes
 
 cd ../frontend
 export PATH="$HOME/.nvm/versions/node/v22.23.4/bin:$PATH"
 npx vitest run                                        # 57 tests, ~3 minutes
 npx tsc --noEmit
 npm run build
-npx playwright test --project=chromium                # 4 flows, ~1 minute
+npx playwright test --project=chromium                # 15 tests, ~2 minutes
 ```
 
 Never point a test or development backend at the office data directory. The backend

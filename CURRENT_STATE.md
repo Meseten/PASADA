@@ -6,7 +6,7 @@ values can be re-measured.
 | Item | Value | How measured |
 |---|---|---|
 | Application version | 0.82.29 | `frontend/src-tauri/tauri.conf.json` |
-| Backend tests | 260 collected, 251 test functions, 25 files | `venv/bin/python -m pytest --collect-only -q` |
+| Backend tests | 260 collected, 254 test functions, 25 files | `venv/bin/python -m pytest --collect-only -q` |
 | Browser tests | 15 chromium tests in 4 spec files, all passed on December 28, 2026 | `npx playwright test --project=chromium` |
 | Security check | 52 live checks against an isolated backend, all passed on December 20, 2026 | `PASADA_PENTEST_BASE=http://127.0.0.1:43999 venv/bin/python tests/live_security_pentest.py` |
 | Frontend tests | 57, in 13 files | `npx vitest run` |

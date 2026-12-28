@@ -84,7 +84,7 @@ air-gapped deployment and are recorded in `THREAT_MODEL.md` §5-6.
 
 ## 2. RBAC / endpoint protection inventory (the audit you asked for)
 
-**89 total routes**, counted on November 21, 2026: 81 from the earlier audit minus `GET /backup/database` (removed on November 21 because it wrote an unencrypted copy of the registry into `temp_backups/`), plus `GET /export/masterlist-all`, `GET /backup/status`, `POST /backup/verify`, `GET /admin/duplicates`, `POST /admin/dedupe`, `POST /backup/download`, and the three `/backup/encryption` routes (the `@app.middleware("http")` decorator is not a route and is excluded from the count). The gate inventory below was derived when the file held 68 routes and has not been re-derived line by line since; the gated endpoints named are still gated. The gate is one helper, `require_admin` (line ~380), which
+**89 total routes**, counted on November 21, 2026: 81 from the earlier audit minus `GET /backup/database` (removed on November 21 because it wrote an unencrypted copy of the registry into `temp_backups/`), plus `GET /export/masterlist-all`, `GET /backup/status`, `POST /backup/verify`, `GET /admin/duplicates`, `POST /admin/dedupe`, `POST /backup/download`, and the three `/backup/encryption` routes (the `@app.middleware("http")` decorator is not a route and is excluded from the count). The gate inventory below was derived when the file held 68 routes and has not been re-derived line by line since; the gated endpoints named are still gated. The gate is one helper, `require_admin`, which
 raises 403 for any non-Admin. The counts below were grepped from `main.py` and match
 `THREAT_MODEL.md` exactly.
 
@@ -131,7 +131,8 @@ Self-service bootstrapping that closes permanently once the first Admin is creat
 
 ### Everything else — any signed-in account (by design)
 
-Records CRUD, single soft-delete/restore, exports, logs, settings, route data.
+Records CRUD, single soft-delete/restore, exports, logs, route data, and reading
+settings. Saving settings (`PUT /settings`) is Admin only since December 2026.
 This is intentional for a Clerk-driven office; the *bulk* and *registry-wide*
 operations are the ones moved behind the Admin gate.
 

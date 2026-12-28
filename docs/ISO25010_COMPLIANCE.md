@@ -2,7 +2,7 @@
 **System:** PASADA Franchise Registry System  
 **Architecture:** Local-first, offline-capable desktop application (Tauri + React/Next.js) with a packaged FastAPI/SQLite sidecar.
 
-This document serves as an audit artifact mapping the system's architectural decisions and codebase to the ISO/IEC 25010 software quality model. Counts and version figures were reviewed on December 11, 2026; `CURRENT_STATE.md`, in the repository root, holds the full table. Windows acceptance evidence is tracked separately in `docs/WINDOWS_UAT.md`.
+This document serves as an audit artifact mapping the system's architectural decisions and codebase to the ISO/IEC 25010 software quality model. Counts and version figures were reviewed on December 28, 2026; `CURRENT_STATE.md`, in the repository root, holds the full table. Windows acceptance evidence is tracked separately in `docs/WINDOWS_UAT.md`.
 
 ## 1. Functional Suitability
 *Degree to which the product provides functions that meet stated and implied needs when used under specified conditions.*
@@ -89,8 +89,8 @@ Every grade below is grounded in the codebase itself (code, tests, release steps
 
 | Metric | Value |
 | :--- | :--- |
-| Backend production code | 8,939 lines of Python across 8 modules (`main.py` 5,860; `sync_engine.py` 1,946; `doc_generator.py` 322; `ml_engine.py` 301; `database.py` 295; `backup_crypto.py` 77; `extractor.py` 74; `route_seed_data.py` 64) |
-| Backend test code | 25 test files, **251 test functions (260 collected)** across endpoints, sync security, business logic, backup, migration, pairing, performance, and the inactive export; the two timing budgets remain machine-speed limits |
+| Backend production code | 9,689 lines of Python across 8 modules (`main.py` 6,284; `sync_engine.py` 2,154; `doc_generator.py` 378; `ml_engine.py` 336; `database.py` 319; `backup_crypto.py` 77; `extractor.py` 77; `route_seed_data.py` 64) |
+| Backend test code | 25 test files, **254 test functions (260 collected)** across endpoints, sync security, business logic, backup, migration, pairing, performance, and the inactive export; the two timing budgets remain machine-speed limits |
 | Frontend code | 12,750 lines of TypeScript/TSX (`find frontend/src -name '*.ts' -o -name '*.tsx' | xargs wc -l`); vitest **53/53** (incl. 3 pinning the Change-Motor auto-date toggle default OFF); `tsc --noEmit` clean; `next build` clean |
 | Rust shell | `cargo check` clean (11m 39s); Tauri v2 updater with minisign verification |
 | Release process | `.github/workflows/release.yml` on every push to `main`: `verify` (version guard, release-notes check, lint, typecheck, vitest, build, pytest, Playwright), `prepare` (bump four version files and `Cargo.lock`, cut release notes from `CHANGELOG.md`, tag), `release-windows` (signed MSI + NSIS), `release-linux` (signed AppImage + `.AppImage.tar.gz`), and `publish` (one `latest.json` requiring both platforms, then the GitHub Release with that version's notes) |
@@ -168,7 +168,7 @@ Every grade below is grounded in the codebase itself (code, tests, release steps
 | Keyboard shortcuts | `/` search, Alt+N/P/E new/print/export, Alt+1–5 pages — verified live | `frontend/src/app/layout.tsx` |
 | Right-click menu | Back, Forward, safe Reload, Copy, Paste, Select all, Print page | `frontend/src/app/layout.tsx` |
 | Duplicate-download guards | on every download path (records export, Word, summary, inactive export) | frontend pages |
-| Frontend unit tests | 57 vitest tests in 13 files, green on December 28, 2026, including 4 Quick PIN settings tests, 3 pinning the Change-Motor auto-date toggle default (OFF unless the user opts in), 12 API tests, 6 backup-snooze tests, 3 dashboard backup-reminder tests, and 3 for the Inactive filters, Vacant badge and export parameters. The Inactive Playwright spec passed on December 20, 2026 | `frontend/src/**/*.test.ts(x)`, `frontend/e2e/inactive.spec.ts` |
+| Frontend unit tests | 57 vitest tests in 13 files, green on December 28, 2026, including 4 Quick PIN settings tests, 3 pinning the Change-Motor auto-date toggle default (OFF unless the user opts in), 12 API tests, 6 backup-snooze tests, 3 dashboard backup-reminder tests, and 3 for the Inactive filters, Vacant badge and export parameters. The Inactive Playwright spec passed on December 28, 2026 | `frontend/src/**/*.test.ts(x)`, `frontend/e2e/inactive.spec.ts` |
 
 **Explanation.** Every interactive element is either self-describing (dropdowns state their selection) or carries a themed tooltip that follows the active theme, caps at 350 ms delay, hides while pressed, and opens keyboard-reachable via `:focus-visible`. Layout standards (44px controls, right-aligned bubbles at table edges) were verified by measuring the live DOM, not by eyeballing. Destructive actions confirm first, deletes are undoable, and the updater installs only on the user's chosen preference and never while the machine is in use.
 
@@ -228,7 +228,7 @@ These are recorded in `docs/THREAT_MODEL.md` with their failure modes. The earli
 | :--- | :--- | :--- |
 | Backend test suite | 247 collected tests in 23 files (December 8, 2026 final re-run: 246 passed, 1 failed; the failure is the 0.300 s write-throughput budget at 0.464 s on a heavily loaded desktop, so it is a machine-speed limit rather than a functional failure. The 15 s 50k cold-stats budget passed.) | `backend/tests/` |
 | Migration tests | legacy-schema upgrade pinned by test | `backend/tests/test_migration.py` |
-| Backup policy | automated daily archive when changes occurred (plain `.zip`, or encrypted `.psdb` with a password); WAL-safe snapshot; 30-day retention sweep; verify before trusting; exports purged at 2h | `backend/main.py:automated_background_tasks()`, `_snapshot_db_bytes()`, `backup_crypto.py` |
+| Backup policy | automated daily archive when changes occurred (plain `.zip`, or encrypted `.psdb` with a password); WAL-safe snapshot; 30-day retention sweep that runs only after a new archive is written; verify before trusting; exports purged at 2h | `backend/main.py:automated_background_tasks()`, `_snapshot_db_bytes()`, `backup_crypto.py` |
 | Dead-peer behaviour | skipped and retried next 10s cycle; never blocks the app | `sync_engine.py:sync_with_peers()` |
 | Malformed-input handling | garbage discovery payloads and pull signatures rejected without crashing (unit-tested) | `test_sync_security.py` |
 | Live fault injection | malformed scratch DB surfaced as logged 500, service stayed up; documented recovery via `VACUUM INTO` | `AUDIT.md` pass 4 |
@@ -244,7 +244,7 @@ These are recorded in `docs/THREAT_MODEL.md` with their failure modes. The earli
 **What to improve**
 1. ~~Add an automated backup-restore drill~~ **Done** (Sept 28, 2026): `tests/test_backup_restore.py` creates a real backup ZIP the same way the production task does, extracts it to a temp directory, runs `PRAGMA quick_check` on the restored file, and row-counts it (7 records + 1 user survive the roundtrip); the retention sweep (keep 30 days, prune older, leave non-backup files) is pinned by a second test.
 2. ~~Add a periodic `PRAGMA integrity_check`~~ **Done**: the daily background task now runs `PRAGMA quick_check` once per day (cheap variant, same early-warning purpose) and writes the result to the crash log — corruption is caught while `VACUUM INTO` recovery is still possible, not at first failing read.
-3. ~~Define a backup retention policy~~ **Done** (Sept 28, 2026): backups now auto-prune after 30 days (`PASADA_Backup_*` older than the cutoff is deleted during the daily backup run, logged per file). Harmless growth is now bounded by design.
+3. ~~Define a backup retention policy~~ **Done** (Sept 28, 2026): backups now auto-prune after 30 days (`PASADA_Backup_*` older than the cutoff is deleted during the daily backup run, logged per file). Since December 2026 the prune runs only after a new archive is written, so a refused night cannot leave zero backups. Harmless growth is now bounded by design.
 
 ## 13. Maintainability — Grade: 10/10
 *Degree of effectiveness and efficiency with which the codebase can be modified.*
@@ -253,8 +253,8 @@ These are recorded in `docs/THREAT_MODEL.md` with their failure modes. The earli
 
 | Metric | Value | Source |
 | :--- | :--- | :--- |
-| Test-to-code ratio (backend) | 6,914 test lines / 8,939 production lines ≈ 0.77 | `backend/` |
-| Test distribution | 25 backend files (251 test functions, 260 collected) + 13 frontend files (57 tests) | `backend/tests/`, `frontend/src/` |
+| Test-to-code ratio (backend) | 7,367 test lines / 9,689 production lines ≈ 0.76 | `backend/` |
+| Test distribution | 25 backend files (254 test functions, 260 collected) + 13 frontend files (57 tests) | `backend/tests/`, `frontend/src/` |
 | Coverage (statement, measured Sept 27 2026 via `pytest --cov`) | **50%** backend-wide; the security-critical modules lead: `test_sync_security.py` 100%, `database.py` 94%, endpoint tests 98%; the uncovered weight sits in Windows-only document/Excel generation (`doc_generator.py` 8%, `extractor.py` 12%) and the export/report endpoints of `main.py` (42%) | measured with `pytest tests/ --cov` |
 | Order independence | per-module DB fixtures installed in fixtures, not import time — suite passes in any order | `backend/tests/` |
 | Regression-pinning style | every client-reported defect became a named test (`test_suffix_drift_edit_is_not_renewal`, `test_computer_name_never_defaults_to_hostname`, …) | `test_api_endpoints.py`, `test_sync_security.py` |
@@ -271,7 +271,7 @@ These are recorded in `docs/THREAT_MODEL.md` with their failure modes. The earli
 
 **Ticket privacy (December 8, 2026).** A non-Admin ticket list is now forced to the caller's own filings even when `mine` is omitted. Admins still see the whole queue because approval requires it. Pinned by `test_clerk_cannot_read_another_persons_requests`.
 
-**Notes.** `main.py` at 5,860 lines is the one file pulling its weight reluctantly; it is well-commented but is the natural next extraction candidate (endpoints vs. sync vs. background tasks). The PyInstaller spec carries an explicit comment about the `multipart`/`python_multipart` rename — exactly the kind of tribal knowledge that belongs in-repo.
+**Notes.** `main.py` at 6,284 lines is the one file pulling its weight reluctantly; it is well-commented but is the natural next extraction candidate (endpoints vs. sync vs. background tasks). The PyInstaller spec carries an explicit comment about the `multipart`/`python_multipart` rename — exactly the kind of tribal knowledge that belongs in-repo.
 
 **What to improve**
 1. ~~Remove `backend/venv/` from the git index~~ **Done**: untracked from the index, `venv/` gitignore now effective, `.coverage` artifact also untracked and ignored. Repo index dropped by ~457 MB / 18k files (history rewrite to shrink old clones is optional and destructive, deliberately not done).
@@ -360,7 +360,7 @@ These are recorded in `docs/THREAT_MODEL.md` with their failure modes. The earli
 | Performance Efficiency | **10** | none | 6,137 records live + 50,000-record scale test green: cold 8-10s once, warm < 0.5s, thresholds pinned in CI |
 | Compatibility | **10** | none | signed cross-machine sync verified live; protocol-version gate + wire-format doc added; 20 sync/protocol refusal tests |
 | Interaction Capability | **10** | none | 208+ tooltips measured with zero pokes; 44px standard; toggle default test-pinned; screen-reader ritual documented for the office's quarterly run |
-| Reliability | **10** | none | 260 collected backend tests (the two timing budgets remain machine-speed limits), 260/260 passed on December 20, 2026; 57/57 frontend tests on December 20, 2026; 15 chromium browser tests in 4 spec files, all passed on December 11, 2026; backup archives (plain and encrypted) proven restorable with 30-day retention; live fault injection stayed graceful; daily DB quick_check |
+| Reliability | **10** | none | 260 collected backend tests (the two timing budgets remain machine-speed limits), 260/260 passed on December 28, 2026; 57/57 frontend tests on December 28, 2026; 15 chromium browser tests in 4 spec files, all passed on December 28, 2026; backup archives (plain and encrypted) proven restorable with 30-day retention; live fault injection stayed graceful; daily DB quick_check |
 | Security | **10** | none | Encrypted sync payload, loopback-only API, HMAC + replay caches + persistent lockout, all live-verified; endpoint-compromise and discovery residuals recorded in `THREAT_MODEL.md` |
 | Maintainability | **10** | none | 7 clean modification passes; CI green per commit with fail-fast signing check; 50% coverage measured with the residual gap accounted for; export auth pinned; venv scrubbed from history |
 | Flexibility | **10** | none | zero-config install + CI-built artifacts; secret sharing manual **by design** with documented verified ritual and tested restore path |

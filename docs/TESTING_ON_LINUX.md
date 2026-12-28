@@ -106,7 +106,7 @@ npx vitest run
 npx tsc --noEmit
 ```
 
-The main backend test files and what they pin. The suite has 25 files, 251 test functions and
+The main backend test files and what they pin. The suite has 25 files, 254 test functions and
 260 collected items; the table shows the ones that cover the risky paths. SBN below means the
 Sangguniang Bayan Number, the franchise number assigned to one tricycle slot:
 
@@ -334,8 +334,9 @@ sidecar (`sha256
 e92f0989cca151a8de925e7eaae7efc58d280fe30ccacae833be329b6e10373a`). The
 full chromium project also passed 13 of 13 on that day (packaged smoke, the five
 core flows including the backup-banner dismissal, and the responsive window
-checks). On December 11, 2026 the full chromium project passed 15 of 15. The `webkit` project needs `npx playwright install webkit` first; the
-machine that built 0.82.14 did not have it, so the WebKit run was not made.
+checks). On December 11, 2026 the full chromium project passed 15 of 15. The `webkit` project needs `npx playwright install webkit` first. On this host
+the installed WebKit browser closes before it opens a page, so the WebKit run
+is left to the GitHub runner (see `docs/TESTING_AUDIT.md` section 1D).
 
 The AppImage window itself can only be checked by eye or by a virtual display.
 A headless boot, useful when no one is at the computer, looks like this:
