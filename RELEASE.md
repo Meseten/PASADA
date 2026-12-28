@@ -1,6 +1,6 @@
 # Releasing PASADA
 
-*Current version: 0.82.28 (December 22, 2026). The version record and the
+*Latest published release: 0.82.29 (December 22, 2026). The version record and the
 software counts are listed in `CURRENT_STATE.md` in the repository root.*
 
 **Do not reuse a published version.** The `v0.82.22` release was the old
@@ -8,8 +8,9 @@ automated build. `v0.82.24` carries the 0.82.23 template, preview, and
 dashboard fixes. `v0.82.25` carries the release docs review. `v0.82.26`
 carries the Quick PIN and Balsahan address fixes. `v0.82.27` carries the
 history repair, import expansion, and salted PIN storage. `v0.82.28` trial
-release did not publish because the AppStream validation step failed. The next
-push to `main` releases `0.82.29`. Check `git tag --list "v<version>"` and
+release did not publish because the AppStream validation step failed. `v0.82.29`
+carries the AppStream file name fix, AppStream validation, and LAN sync
+shutdown cleanup. The next push to `main` releases `0.82.30`. Check `git tag --list "v<version>"` and
 `gh release view "v<version>"` before you build. If either already exists,
 pick the next version.
 
