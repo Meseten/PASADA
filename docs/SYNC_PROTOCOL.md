@@ -98,7 +98,9 @@ X-Cluster-Signature: <hmac_hex("PULL:<peer_ip>:<ts>:<nonce>")>
   pull as failed; there is no downgrade path. All office computers must run the
   same 0.82.16-or-later build before sync works.
 
-  The decrypted body is `{ records: [...], users: [...] }` (see §Users).
+  The decrypted body is `{ records: [...], users: [...], settings: [...],
+  route_data: [...], tickets: [...], audit_logs: [...], templates: [...] }`
+  (see §Users and §Support data).
 
 ## Users
 
@@ -141,18 +143,41 @@ Legacy behavior (kept here so old release notes make sense): synced accounts
 arrived with a `SYNCED_NO_PASSWORD` placeholder and could not log in anywhere
 but their home computer until an admin reset them.
 
+Renamed accounts (2026-12): an account row carries `previous_username` after a
+rename. A peer that still holds the old name matches that row and renames it
+instead of adding a second account with the new name.
+
+## Support data
+
+The pull body also carries five optional sections. An older peer omits them,
+so a missing key changes nothing.
+
+- **`settings`** — the signatory setting row. A peer replaces the local row
+  only when the incoming `updated_at` is newer. `PUT /settings` stamps that
+  time, and saving settings is Admin-only.
+- **`route_data`** — population, daily boardings and road length per route.
+  Same rule: the newer `updated_at` wins.
+- **`tickets`** — approval tickets. A missing ticket is inserted. A local
+  pending ticket becomes approved or rejected when the peer sends the decision.
+- **`audit_logs`** — audit rows newer than the pull's `since` time. A row is
+  added only when its id is not present.
+- **`templates`** — `template.docx` and `dashboard_template.docx` as base64
+  with their file modification time. The file is written only when the peer's
+  copy is newer than the local one.
+
 ## Merge semantics
 
 - Tombstone-aware: `is_deleted` rows sync like any other, so one machine's
   delete propagates instead of resurrecting.
 - Last-write-wins on `updated_at` (naive ISO strings, office machines share
   one timezone; clock-skew tolerance is the 300 s freshness window).
-- **Records are matched by SBN (Sangguniang Bayan Number) first** (2026-10-24 duplicate fix): a pull
-  row whose `id` is unknown but whose `sbn_no` already exists on this
-  machine updates that row in place instead of inserting a twin — this is
+- **Records are matched by route and base SBN (Sangguniang Bayan Number) first** (2026-12 duplicate fix): a pull
+  row whose `id` is unknown but whose route and base SBN (the number without
+  the year suffix) already exist on this machine updates that row in place
+  instead of inserting a twin — this is
   what once doubled the live count to 12,246 against roughly 6,120 real records
-  when both computers held copies imported on each. The registry held 6,136
-  rows on December 8, 2026 (see `CURRENT_STATE.md`). The local row keeps
+  when both computers held copies imported on each. The same base SBN on two
+  TODA lines stays two rows and never fuses across lines. The local row keeps
   **its own id** even when the peer's copy has a different one, so history
   entries and approval tickets keep pointing at it. Verified by
   `tests/test_sync_failure_paths.py::test_same_sbn_from_peer_fuses_instead_of_duplicating`.

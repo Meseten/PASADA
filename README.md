@@ -74,9 +74,11 @@ Hovering a status badge anywhere in the app shows the same description in plain 
 SBN stands for **Sangguniang Bayan Number**: the franchise number the municipal council assigns to one tricycle slot, written like `BA-002-26`, where the year suffix marks the renewal year. The app enforces these rules on it automatically:
 
 - New operators get an auto-generated SBN; editing an SBN counts as a renewal and updates the dates.
+- An SBN must be unique within its TODA line. The same SBN on two TODA lines is allowed.
 - Record history is kept per operator: every change shows who made it and when.
-- Renaming a TODA line can unify every SBN prefix on that line.
-- The Refresh DB action repairs wrong dates, misspelled routes, and duplicates; it never deletes.
+- Renaming a TODA line can unify every SBN prefix on that line. The rename keeps the Route Info values of the line, refuses a blank name, and refuses a name that already has records.
+- The Refresh DB action repairs wrong dates and misspelled routes; it never deletes. It leaves duplicate rows for review and reports the count.
+- A record whose issue date is after today is flagged. Status checks use Philippine time, not the computer clock.
 
 ## Records page guide
 
@@ -107,13 +109,13 @@ SBN stands for **Sangguniang Bayan Number**: the franchise number the municipal 
 
 ## Import, search, and Activity History
 
-- **Import** maps Excel columns to registry fields, reports per-row errors, and deduplicates. Imports propagate to every connected computer through sync.
+- **Import** maps Excel columns to registry fields, reports per-row errors, and deduplicates. **Force overwrite** clears fields that are blank in the file. The result names how many rows were merged. Imports and Full Restore match a record by its TODA line and base SBN. Full Restore removes local records that are missing from the backup. Imports propagate to every connected computer through sync.
 - **Search** covers all routes at once; results carry the same row actions and spotlight ring as the records page.
 - **Activity History** filters by route and action, supports search, and exports everything matching the filters to Excel.
 
 ## Settings guide
 
-- **General**: MTOP signatory name (printed on certificates and summaries), save-preview behavior, auto-date on Change Motor (off by default — clerks opt in; renewals always set the date).
+- **General**: MTOP signatory name (printed on certificates and summaries), save-preview behavior, auto-date on Change Motor (off by default — clerks opt in; renewals always set the date). Only an Admin can save the signatory name.
 - **Backups**: set a backup password to encrypt every archive (AES-256-GCM, PBKDF2-SHA256) as a `.psdb` file; **Download backup now** writes one, **Verify newest backup** opens it and counts the records inside, and earlier passwords stay stored so an archive made before a password change still restores. Without a password the archive is a plain `.zip`. Archives live outside the app folder; the key file `backup_passphrase.key` must be copied to the USB drive beside them.
 - **Security**: Quick PIN (hash-only on device), idle lock time (None, 5 minutes or 30 minutes), three recovery questions with custom slots.
 - **Connections**: this computer's IP, sync port 43888, connected peers with their names, sharing status, key-share status (fingerprint), Sync now, Test computers now, and the manual **Pair a computer / Join by PIN** panel for offices where the automatic handshake cannot run.
@@ -188,6 +190,7 @@ PASADA is a desktop app for a government office, so its security assumptions are
 - **The registry on disk is owner-only.** The data folder and the SQLite file, its WAL/SHM journals, the JWT key, the cluster secret, the pairing key, the crash log, and every export are created 0600 inside a 0700 folder on Linux, so another local account on a shared office computer cannot read operator names, plate numbers, or password hashes.
 - **CORS is an allowlist**, not `*`: only the app's own origins (`tauri://localhost`, localhost dev server) receive CORS headers, so a website open in a browser on the same computer cannot read LGU records from the API.
 - **Login is rate-limited:** 5 failed attempts locks the account for 15 minutes, and lockouts are written to the audit log.
+- **Recovery is rate-limited too:** 5 failed recovery attempts lock that account's recovery for 15 minutes, and the lock survives a restart. Questions, recovery answers and new passwords have maximum lengths of 200, 500 and 72 characters.
 - **Registration is first-run only:** the open signup endpoint closes forever once the first account exists; administrators create later accounts.
 - **Passwords** are bcrypt-hashed and never logged; **tokens** are JWT (HS256) with a 30-day expiry and a per-installation random secret.
 - **LAN sync is authenticated:** discovery broadcasts and pull requests are HMAC-signed; security-answer hashes never leave the machine that set them. Password hashes DO travel inside the signed cluster, so an account created on one computer signs in on every computer.
@@ -198,7 +201,8 @@ PASADA is a desktop app for a government office, so its security assumptions are
 - **Database import and Full Restore are Admin only:** both the merge import and the Full Restore of a `.db` backup file refuse non-Admin accounts. (The full-restore gate was added after a full endpoint audit; previously any signed-in account could replace the registry.)
 - **Wrong-password lockout:** 5 failed attempts lock the account for 15 minutes, and the lock survives a restart. If the office "tried everything," the lockout is usually what they are hitting — wait it out or have the Admin reset the password.
 - **Roles never flip between computers (2026-10-24):** every role, password, and deactivation change carries a timestamp, and a peer can only overwrite an account when its change is newer — an old-engine neighbour can no longer turn your Admin into a Clerk (or vice versa). Sign-in stamps max-merge so "Last seen" matches everywhere.
-- **Records are one row per SBN (2026-10-24):** a synced record whose SBN already exists here updates the existing row instead of stacking a second one, and keeps this machine's row id so History and approval tickets stay linked.
+- **Records are one row per TODA line and base SBN:** a synced record whose route and base SBN (the number without the year suffix) already exist here updates the existing row instead of stacking a second one, and keeps this machine's row id so History and approval tickets stay linked. The same SBN on two TODA lines stays two rows.
+- **Sync also carries settings, route facts, approval tickets, recent audit history and document templates** along with records and accounts. Settings and route facts merge by their update time, so the newest change wins. A renamed account carries its previous name, so the other computers rename the same row instead of adding a second account.
 - **Role changes are a table action:** an Admin changes any other account's role among Admin, Clerk and Viewer straight in Manage Office Accounts (self-change is refused; the last active Admin cannot be demoted). A Viewer can read every page but cannot change a record. It syncs within seconds and is audit-logged as `CHANGE_ROLE`.
 - **The Quick PIN** is stored only as a salted PBKDF2-HMAC-SHA256 hash on the device. Old SHA-256 PINs upgrade automatically after a correct entry. It never signs you out: after the idle lock time chosen in Settings (None, 5 minutes or 30 minutes), the window locks to the PIN until you enter it. With no PIN saved, or with None chosen, the window stays open. The audit log records who changed what, when.
 - **Updates are signed:** the Tauri updater verifies the release signature before installing anything.
@@ -262,13 +266,13 @@ A scratch database auto-migrates on first boot; the first account created on it 
 
 ## Packaging and deployment readiness
 
-**Status: hardening release 0.82.29 published, pending the Windows acceptance run and a signed package built with the office key.** The published release is 0.82.29 (documentation reviewed December 22, 2026); counts and versions are kept in `AUDIT.md` in the repository root and `CURRENT_STATE.md` in this folder.
+**Status: hardening release 0.82.29 published, pending the Windows acceptance run and a signed package built with the office key.** The published release is 0.82.29 (documentation reviewed December 28, 2026); counts and versions are kept in `AUDIT.md` in the repository root and `CURRENT_STATE.md` in this folder.
 
-**Version note.** The latest published release is 0.82.29. The next push to `main` releases 0.82.30. Releases are automatic: a push to `main` bumps the patch version, cuts the release notes from `CHANGELOG.md`, and publishes the GitHub Release.
+**Version note.** The latest published release is 0.82.29. The next push to `main` releases 0.82.30, which carries the confirmed audit fixes listed in `CHANGELOG.md`. Releases are automatic: a push to `main` bumps the patch version, cuts the release notes from `CHANGELOG.md`, and publishes the GitHub Release.
 
 Verified working, with evidence in `AUDIT.md`:
 
-- Records, renewals, Change Motor, deletes with undo, edits, certificates, summaries, batch printing, exports: covered by the backend test suite (260 collected, 251 test functions in 25 files) and live click-through. The backend suite ran on December 20, 2026: 260 of 260 passed, using the longer wall-clock limits for slower machines. `npm audit --omit=dev` found 0 vulnerabilities. The frontend suite passed 57 tests in 13 files, `tsc --noEmit` and `eslint src` were clean, and `npm run build` passed, on the same day. Playwright passed all 15 chromium tests on December 20, 2026. A local security penetration test passed 52 of 52 checks, recorded in `docs/SECURITY_PENTEST.md`.
+- Records, renewals, Change Motor, deletes with undo, edits, certificates, summaries, batch printing, exports: covered by the backend test suite (260 collected, 251 test functions in 25 files) and live click-through. The backend suite ran on December 28, 2026: 260 of 260 passed, using the longer wall-clock limits for slower machines. `npm audit --omit=dev` found 0 vulnerabilities. The frontend suite passed 57 tests in 13 files, `tsc --noEmit` and `eslint src` were clean, and `npm run build` passed, on the same day. Playwright passed all 15 chromium tests on December 28, 2026. A local security penetration test passed 52 of 52 checks, recorded in `docs/SECURITY_PENTEST.md`.
 - LAN sync: signed discovery and pulls verified end to end, including replay, stale, wrong-secret, and wrong-address refusals. Two real engines on one isolated network segment (no internet at all) discovered each other, auto-paired, and exchanged records in one cycle in both directions, also when one of them advertised a wrong network-card address. The two packaged AppImage builds (0.82.14, built December 5, 2026) were run the same way on that segment with no route off it: they paired in about 2 seconds, both Connections cards showed the other computer, both Test computers now reports said "Connected and trusted", both showed the same cluster fingerprint, and a record created on one arrived on the other in about 2 seconds.
 - Updates: check, background prepare, three install preferences, signature verification; the Rust side is `cargo check`-clean.
 - Both themes fully styled, tooltips and popovers verified against every window edge, no page overflow.

@@ -73,7 +73,7 @@ The whole app was exercised on a running instance against the production-sized r
 | 9 | Record History modal | Correct per-record audit trail (CHANGE_MOTOR / RENEWAL / EDIT_RECORD) | PASS |
 | 10 | Logs page + action filter | Rows render; filtering by CHANGE MOTOR shows only that action | PASS |
 | 11 | Inactive / Global Search pages | Search box, pagination, and results render correctly | PASS |
-| 12 | Settings signatory save | `PUT /settings` 200; value persisted | PASS |
+| 12 | Settings signatory save | `PUT /settings` 200 as Admin; value persisted; refused for non-Admin (December 2026) | PASS |
 
 Regression tests pinning scenarios 1–3 live in `backend/tests/test_api_endpoints.py` (`test_suffix_drift_edit_is_not_renewal`, `test_genuine_sbn_edit_still_triggers_renewal`, alongside the earlier change-motor tests). Full backend suite at the time: **27 passed**. Frontend: `tsc --noEmit` clean, `next build` succeeds.
 
@@ -152,7 +152,7 @@ Every grade below is grounded in the codebase itself (code, tests, release steps
 
 **What to improve**
 1. ~~Add a protocol-version field to the discovery payload~~ **Done** (Sept 28, 2026): the discovery body now carries `DISCOVERY_PROTOCOL_VERSION` as its first field (`PASADA_NODE:<ver>:<ip>:<ts>:<nonce>:<name>:<hmac>`); a receiver drops payloads from any other version quietly — a mixed-version office never half-parses or corrupts a merge. Pinned by `test_protocol_version.py` (4 tests: field present, matching version accepted, future version dropped, legacy 6-field format rejected).
-2. ~~Document the sync wire format~~ **Done** (Sept 28, 2026): `docs/SYNC_PROTOCOL.md` documents the discovery and pull formats, the HMAC coverage, freshness windows, tombstone merge rules, the `password_hash` strip, and the versioning rule for future maintainers.
+2. ~~Document the sync wire format~~ **Done** (Sept 28, 2026): `docs/SYNC_PROTOCOL.md` documents the discovery and pull formats, the HMAC coverage, freshness windows, tombstone merge rules, the encrypted response envelope, the support-data sections, and the versioning rule for future maintainers.
 
 ## 10. Interaction Capability (Usability) — Grade: 10/10
 *Degree to which a system can be used by specified users to achieve specified goals.*
@@ -168,7 +168,7 @@ Every grade below is grounded in the codebase itself (code, tests, release steps
 | Keyboard shortcuts | `/` search, Alt+N/P/E new/print/export, Alt+1–5 pages — verified live | `frontend/src/app/layout.tsx` |
 | Right-click menu | Back, Forward, safe Reload, Copy, Paste, Select all, Print page | `frontend/src/app/layout.tsx` |
 | Duplicate-download guards | on every download path (records export, Word, summary, inactive export) | frontend pages |
-| Frontend unit tests | 57 vitest tests in 13 files, green on December 20, 2026, including 4 Quick PIN settings tests, 3 pinning the Change-Motor auto-date toggle default (OFF unless the user opts in), 12 API tests, 6 backup-snooze tests, 3 dashboard backup-reminder tests, and 3 for the Inactive filters, Vacant badge and export parameters. The Inactive Playwright spec passed on December 20, 2026 | `frontend/src/**/*.test.ts(x)`, `frontend/e2e/inactive.spec.ts` |
+| Frontend unit tests | 57 vitest tests in 13 files, green on December 28, 2026, including 4 Quick PIN settings tests, 3 pinning the Change-Motor auto-date toggle default (OFF unless the user opts in), 12 API tests, 6 backup-snooze tests, 3 dashboard backup-reminder tests, and 3 for the Inactive filters, Vacant badge and export parameters. The Inactive Playwright spec passed on December 20, 2026 | `frontend/src/**/*.test.ts(x)`, `frontend/e2e/inactive.spec.ts` |
 
 **Explanation.** Every interactive element is either self-describing (dropdowns state their selection) or carries a themed tooltip that follows the active theme, caps at 350 ms delay, hides while pressed, and opens keyboard-reachable via `:focus-visible`. Layout standards (44px controls, right-aligned bubbles at table edges) were verified by measuring the live DOM, not by eyeballing. Destructive actions confirm first, deletes are undoable, and the updater installs only on the user's chosen preference and never while the machine is in use.
 
@@ -191,14 +191,15 @@ Every grade below is grounded in the codebase itself (code, tests, release steps
 | Sync message authentication | HMAC-SHA256 over addressed host + timestamp + nonce; wrong-address signature fails closed | `backend/main.py:_verify_pull_signature()` |
 | Replay protection | caches on both pull and discovery; 5-minute freshness window | `main.py`, `sync_engine.py` |
 | Brute-force lockout | 5 consecutive failures → 15-minute lock, HTTP 429, audited (`LOGIN_LOCKED`/`LOGIN_BLOCKED`) | `backend/main.py:login()` |
-| Lockout persistence | active lock mirrored to SQLite (`login_lockouts`, wall-clock) and re-read after a backend restart — restarting no longer resets a brute-force lock (pinned by `test_login_lockout_persists_across_restart`; hardened after this evaluation flagged it) | `main.py:_load_persisted_lock()` |
-| Password storage | bcrypt only; never logged, exported, or synced (`password_hash` stripped from pull payloads) | `backend/main.py:sync_pull()` |
+| Lockout persistence | active lock mirrored to SQLite (`login_lockouts`, wall-clock) and re-read after a backend restart — restarting no longer resets a brute-force lock (pinned by `test_login_lockout_persists_across_restart`; hardened after this evaluation flagged it). Recovery attempts use the same 5-attempt, 15-minute lock and persist in the same table (December 2026) | `main.py:_load_persisted_lock()` |
+| Password storage | bcrypt only; never logged or exported. The hash travels only inside the signed, encrypted sync pull so one account signs in on every computer | `backend/main.py:sync_pull()` |
 | Session tokens | JWT HS256, per-installation secret file, 30-day expiry | `backend/main.py` |
 | Update authenticity | installers verified against developer's minisign signature; prepared updates re-verified before reuse | `frontend/src-tauri/src/lib.rs` |
 | CORS | strict allowlist (`tauri://localhost`, localhost dev) | `backend/main.py` |
 | Sync-security test count | 21, including encrypted payload, nonce binding, and live-verified refusal of replayed/stale/unsigned/wrong-secret/tampered requests | `backend/tests/test_sync_security.py` |
 | Audit trail | every mutation, login, lockout, route-data and name change logged with actor + time; logs page exports the filtered trail | `backend/main.py:log_action()` |
 | Signup surface | open signup closes after the first account; computer-name endpoint requires authentication | `backend/main.py` |
+| Settings save | `PUT /settings` requires an Admin; the saved row carries an update time so the newest change wins after sync | `backend/main.py:update_settings()` |
 
 **Explanation.** The threat model is an air-gapped municipal LAN with untrusted-by-default broadcasts. The design answers it with signed-only pulls (fail closed), replay caches, freshness windows, and a display name that is deliberately excluded from all trust decisions. Secrets (cluster key, JWT secret) never cross the network; browser-based local reads are blocked by the CORS allowlist; brute force is throttled and audited.
 

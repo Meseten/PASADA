@@ -42,7 +42,7 @@ The security posture relies on these realities:
 | Transport | HMAC-SHA256 over every sync pull and discovery broadcast; secret never on the wire | `test_sync_security.py` |
 | Replay | Nonce caches on pull and discovery; 5-minute freshness window | `test_sync_security.py` |
 | Address binding | Signature covers the peer IP the request is addressed to; wrong-address fails closed | `test_sync_security.py` |
-| Brute force | 5 failed logins lock the account 15 minutes; lock persists across backend restart via the `login_lockouts` table | `test_login_lockout_persists_across_restart` |
+| Brute force | 5 failed logins lock the account 15 minutes; lock persists across backend restart via the `login_lockouts` table. Recovery uses the same limits (5 attempts, 15-minute lock) and its lock also persists across restart | `test_login_lockout_persists_across_restart`, `main.py:_recovery_guard()` |
 | Sign-in reach | `/token`, `/signup`, `/signup/open`, `/login/hint`, `/recovery/questions`, `/recovery/reset` answer only loopback (127.0.0.0/8, ::1); any other address gets 403 | `test_local_only_auth.py` |
 | Registry on disk | Data folder 0700; SQLite file, WAL/SHM, JWT key, cluster secret, pairing key, crash log, exports 0600 (process umask 0077 on POSIX) | manual `stat` run on a fresh data folder (2026-12-04) |
 | Password storage | bcrypt everywhere; hashes are shared only inside the HMAC-signed cluster so accounts roam between office computers; security-answer hashes never leave the machine that set them | `test_user_management.py` |
@@ -176,20 +176,20 @@ deployment:
   the physical boundary. As of the September 2026 endpoint audit, Admin-only
   (hard `require_admin`) covered 14 of the 68 endpoints the file then held. The
   file now holds 89 endpoints (counted November 21, 2026, after the masterlist export, the backup/duplicate maintenance endpoints and encrypted-backup support; `GET /backup/database` was removed on November 21 because it copied the unencrypted registry to disk); the gated set below
-  has not changed, and its share of the total has not been re-derived. The 14: user list/create/reset-password/
+  grew by one in December 2026 (`PUT /settings`), and its share of the total has not been re-derived. The 15: user list/create/reset-password/
   set-active (`/users`, `/users/reset-password`, `/users/set-active`), the
   approval decisions (`/admin/tickets/{id}/approve`, `/reject`), registry-wide
   repair (`/admin/refresh-db`), manual sync (`/system/sync-now`), document
   templates (`/admin/templates`, GET and POST), diagnostics and audit overview
-  (`/admin/diagnostics`, `/admin/audit-overview`), and both database file
+  (`/admin/diagnostics`, `/admin/audit-overview`), both database file
   operations (`/upload/database` merge import, `/restore/database` full
-  restore). The two-key rule (`_other_active_admin_exists`) additionally
+  restore), and the settings save (`PUT /settings`, December 2026). The two-key rule (`_other_active_admin_exists`) additionally
   routes four hard-to-undo actions through the approval queue even for an
   Admin: route delete, route rename, batch record restore, and account
   deactivate/reactivate. Three self-service doors exist only while NO Admin
   exists (`/admin/needed`, `/admin/bootstrap`, and the recovery-reset
   promotion) and close permanently once one does. Everything else (records
-  CRUD, single soft-delete/restore, exports, logs, settings, route data) is
+  CRUD, single soft-delete/restore, exports, logs, route data) is
   open to any signed-in account by design.
 - **Password complexity/rotation.** Signup enforces an 8-character minimum;
   nothing more. The recovery-question path resets passwords on a single

@@ -28,7 +28,7 @@ the route length in kilometers.
 
 | Input | Source | Required |
 | :--- | :--- | :--- |
-| Active fleet size | Count of active, non-deleted franchise records on the route | Yes |
+| Active fleet size | Count of non-deleted franchise records on the route issued in the current Philippine-time year, with an operator name | Yes |
 | Daily boardings | Route data encoded by the office | Yes |
 | Route length in km | Route data encoded by the office | Yes |
 | Population | Route data, used only for plausibility | No |
@@ -61,7 +61,8 @@ partition and reported as unclassified. It is never silently painted GREEN.
 - A count below 0.05 boardings per resident per day is flagged LOW for a
   re-count.
 - Deleting or editing a record invalidates the ML cache for that route.
-- All records are filtered by `is_active` and `is_deleted` before counting.
+- All records are filtered by `is_deleted` before counting. The count uses records issued in the current year, because the stored `is_active` flag is never rolled over. Records whose `is_active` is false, and vacant slots, are excluded.
+- The cache entry records the year it was built for and is rebuilt when the year changes.
 
 ---
 
