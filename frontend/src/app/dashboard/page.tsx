@@ -6,7 +6,7 @@ import { LineChart, Line, BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, Cart
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
-import { API_URL, fetchWithAuth } from "@/lib/api";
+import { API_URL, fetchWithAuth, getPhtYear } from "@/lib/api";
 import { loadJson } from "@/lib/load";
 import { useMounted, useStoredString } from "@/lib/client-store";
 import { BACKUP_SNOOZE_DAYS, backupSucceeded, createBackupDismissal, isBackupReminderDismissed } from "@/lib/backup-reminder";
@@ -286,7 +286,7 @@ export default function Dashboard() {
 
     const handleDownloadSummaryWord = async () => {
         if (isDownloadingSummary || !summaryData) return;
-        const filename = `TOTAL RENEWAL ${summaryData?.year || new Date().getFullYear()}.docx`;
+        const filename = `TOTAL RENEWAL ${summaryData?.year || getPhtYear()}.docx`;
         
         const action = async () => {
             setIsDownloadingSummary(true);
@@ -338,7 +338,7 @@ export default function Dashboard() {
             const url = window.URL.createObjectURL(blob);
             const a = document.createElement("a");
             a.href = url;
-            a.download = `MASTERLIST ALL ROUTES ${new Date().getFullYear()}.xlsx`;
+            a.download = `MASTERLIST ALL ROUTES ${getPhtYear()}.xlsx`;
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
@@ -391,7 +391,7 @@ export default function Dashboard() {
                     const a = document.createElement('a');
                     a.style.display = 'none';
                     a.href = url;
-                    a.download = `TOTAL RENEWAL ${summaryData?.year || new Date().getFullYear()}.docx`;
+                    a.download = `TOTAL RENEWAL ${summaryData?.year || getPhtYear()}.docx`;
                     document.body.appendChild(a);
                     a.click();
                     setIsPrintingSummary(false);

@@ -6,6 +6,7 @@ import platform
 import subprocess
 import re
 import copy
+import uuid
 from docx import Document
 from docx.shared import Pt
 from docx.table import _Row
@@ -176,15 +177,21 @@ def generate_certificate(data: dict, settings: dict, template_path: str = "templ
     # sa anumang field, iisang linya lahat sa 11pt.
 
     raw_name = data.get('operator_name', 'Unknown')
-    safe_name = re.sub(r'[^A-Za-z0-9_\-]', '', str(raw_name).replace(' ', '_'))
-    
-    docx_path = os.path.abspath(os.path.join(out_path, f"MTOP_{safe_name}.docx"))
+    safe_name = re.sub(r'[^A-Za-z0-9_\-]', '', str(raw_name).replace(' ', '_')) or "Unknown"
+    raw_sbn = data.get('sbn_no') or 'NO_SBN'
+    safe_sbn = re.sub(r'[^A-Za-z0-9_\-]', '', str(raw_sbn).replace(' ', '_')) or "NO_SBN"
+    # Unique suffix: two operators can share a name, and a batch can generate
+    # the same certificate twice. A shared filename overwrote each other's
+    # file and put the wrong certificate into the merged PDF or ZIP.
+    file_stem = f"MTOP_{safe_sbn}_{safe_name}_{uuid.uuid4().hex[:8]}"
+
+    docx_path = os.path.abspath(os.path.join(out_path, f"{file_stem}.docx"))
     doc.save(docx_path)
 
     if return_format == "docx":
         return docx_path, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
-    pdf_path = os.path.abspath(os.path.join(out_path, f"MTOP_{safe_name}.pdf"))
+    pdf_path = os.path.abspath(os.path.join(out_path, f"{file_stem}.pdf"))
     # Remove any PDF from an earlier run first: a failed conversion must not
     # hand back an old file that still shows the previous template or data.
     if os.path.exists(pdf_path):

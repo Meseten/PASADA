@@ -6,7 +6,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { History, ArchiveX, CheckCircle2, XCircle, X, Loader2, Filter, ArrowUpDown, Download, RotateCcw } from "lucide-react"
-import { API_URL, fetchWithAuth } from "@/lib/api"
+import { API_URL, fetchWithAuth, getPhtYear } from "@/lib/api"
 import { loadJson } from "@/lib/load"
 import { confirmDialog } from "@/components/ui/confirm-dialog"
 
@@ -157,8 +157,8 @@ export default function AuditLogsPage() {
             a.style.display = 'none';
             a.href = objUrl;
             a.download = isMotorView
-                ? `CHANGE MOTOR HISTORY ${new Date().getFullYear()}.xlsx`
-                : `ACTIVITY LOGS ${new Date().getFullYear()}.xlsx`;
+                ? `CHANGE MOTOR HISTORY ${getPhtYear()}.xlsx`
+                : `ACTIVITY LOGS ${getPhtYear()}.xlsx`;
             document.body.appendChild(a);
             a.click();
             setTimeout(() => {

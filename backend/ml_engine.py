@@ -1,9 +1,10 @@
 # 25010 Characteristic: Reliability
 
 import pandas as pd #data manipulation and data analysis
+from datetime import datetime
 from sqlalchemy.orm import Session #to talk to database(alchemy)
-from sqlalchemy import func
-from database import FranchiseRecord, RouteData #eto lang need for clustering since route data and franchise records lang need icompute to determine whether the route is saturated or not
+from sqlalchemy import func, or_
+from database import FranchiseRecord, RouteData, get_pht_now #eto lang need for clustering since route data and franchise records lang need icompute to determine whether the route is saturated or not
 import traceback
 
 # sklearn drags scipy.stats behind it, and that import measured ~3 s of every
@@ -23,6 +24,28 @@ def load_sklearn():
 # PERFORMANCE CACHE
 # serves as in-memory dictionary for the route cache, para hindi laging paulit-uit and computation kada efresh at mas bumilis ang performance and databse reads
 _ML_CACHE = {}
+
+def _cache_year():
+    return get_pht_now().year
+
+
+def _cache_get(route: str):
+    """Return cached data only when it was built for the current PHT year.
+
+    The fleet count depends on the current year, so a cache entry made on
+    Dec 31 must not be served on Jan 1.
+    """
+    entry = _ML_CACHE.get(route)
+    if isinstance(entry, dict) and entry.get("year") == _cache_year():
+        return entry.get("data")
+    if entry is not None:
+        _ML_CACHE.pop(route, None)
+    return None
+
+
+def _cache_put(route: str, data):
+    _ML_CACHE[route] = {"year": _cache_year(), "data": data}
+
 
 def invalidate_ml_cache(route: str = None):
     """Invalidates cached ML data when writes occur."""
@@ -89,16 +112,28 @@ def run_kmeans_clustering(db: Session, target_route: str):
     global _ML_CACHE
     target_route = str(target_route).strip().upper()
     
-    # Return from cache if valid
-    if target_route in _ML_CACHE:
-        return _ML_CACHE[target_route]
+    # Return from cache if valid for this year
+    cached = _cache_get(target_route)
+    if cached is not None:
+        return cached
 
     try:
         # STEP 1: DATA EXTRACTION (Ignore deleted records)
+        # Active fleet = operators renewed in the CURRENT year. The stored
+        # is_active flag is never rolled over, so filtering on it kept old
+        # years counted forever. A record with is_active=False is revoked now.
+        current_year = get_pht_now().year
         fleet_counts = db.query( #imbis na i-pull yung 6,137 records into python, gumamit nalang ty ng  sqlite db engine. since db engine is written is C, it is faster to compile and compute so the output will just be push into python. this method will make it faster since instead of the 6, 137 data eating the ram, the db engine will just compute the fleet size per route and return the result to python. this is a better approach since it is faster and less memory intensive. 
             FranchiseRecord.route, 
             func.count(FranchiseRecord.id).label('fleet_size')
-        ).filter(FranchiseRecord.is_active == True, FranchiseRecord.is_deleted == False).group_by(FranchiseRecord.route).all() #soft deletes, hindi pwede idelete yung mga franchise totally dahil may audit. so we just marked it as deleted, just like tombstones. minamarkahan na yung gantong record ay patay na at hindi na pwedeng buhayin, same principle with the sync_engine pag nag-edit and clerk A ng data ni Juan, at dinelete naman ni clerk B, both working on there own and offline, then nagonline sila ang nagsync. hindi babalik si Juan sa db dahil amy tombstone na sya. 
+        ).filter(
+            FranchiseRecord.is_deleted == False,
+            or_(FranchiseRecord.is_active == True, FranchiseRecord.is_active.is_(None)),
+            FranchiseRecord.issue_date >= datetime(current_year, 1, 1),
+            FranchiseRecord.issue_date < datetime(current_year + 1, 1, 1),
+            FranchiseRecord.operator_name.isnot(None),
+            FranchiseRecord.operator_name != "",
+        ).group_by(FranchiseRecord.route).all() #soft deletes, hindi pwede idelete yung mga franchise totally dahil may audit. so we just marked it as deleted, just like tombstones. minamarkahan na yung gantong record ay patay na at hindi na pwedeng buhayin, same principle with the sync_engine pag nag-edit and clerk A ng data ni Juan, at dinelete naman ni clerk B, both working on there own and offline, then nagonline sila ang nagsync. hindi babalik si Juan sa db dahil amy tombstone na sya. 
         
         if not fleet_counts:
             return []
@@ -150,7 +185,7 @@ def run_kmeans_clustering(db: Session, target_route: str):
             # Every active route is missing a recorded measurement, so there is
             # nothing to partition. The target route is unclassified, not GREEN.
             result = _unclassified(fleet_lookup.get(target_route, 0))
-            _ML_CACHE[target_route] = result
+            _cache_put(target_route, result)
             return result
 
         # data prep, ialalgay into table y
@@ -233,7 +268,7 @@ def run_kmeans_clustering(db: Session, target_route: str):
             # paper calls this unclassified, and a GREEN here would claim the
             # route was measured and found unsaturated when nothing was measured.
             result = _unclassified(fleet_lookup.get(target_route, 0))
-            _ML_CACHE[target_route] = result
+            _cache_put(target_route, result)
             return result
 
         target_info = target_data.iloc[0]
@@ -291,7 +326,7 @@ def run_kmeans_clustering(db: Session, target_route: str):
         }]
         
         # Save to Cache
-        _ML_CACHE[target_route] = result
+        _cache_put(target_route, result)
         return result
 
     # Graceful degradation: If any unexpected error occurs, log the error and return an empty list to avoid crashing the entire application.

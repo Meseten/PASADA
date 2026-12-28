@@ -388,13 +388,15 @@ def test_change_motor_auto_date_fallback():
     }, headers=headers)
     assert create_res.status_code == 200
     
-    # Get created record ID
+    # Find the record we just created (other tests leave rows on this route too).
     get_res = client.get("/franchise/route/BATODA", headers=headers)
     records = get_res.json()
-    record_id = records[0]["id"]
+    created = next(r for r in records if r["operator_name"] == "PEDRO PENDUKO")
+    record_id = created["id"]
     
     # 2. Edit Motor Spec with blank manual dates
     update_payload = {
+        "original_sbn_no": created["sbn_no"],
         "sbn_no": "BAT-001",
         "operator_name": "PEDRO PENDUKO",
         "address": "NAIC, CAVITE",
@@ -411,7 +413,7 @@ def test_change_motor_auto_date_fallback():
     assert update_res.status_code == 200
     
     verify_res = client.get("/franchise/route/BATODA", headers=headers)
-    updated_rec = verify_res.json()[0]
+    updated_rec = next(r for r in verify_res.json() if r["id"] == record_id)
     assert updated_rec["motor_no"] == "NEW-MOTOR-999"
     assert updated_rec["issue_date"] is not None
 

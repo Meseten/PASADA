@@ -11,6 +11,8 @@ const { fetchWithAuthMock } = vi.hoisted(() => ({
 vi.mock("@/lib/api", () => ({
   API_URL: "http://test.local",
   fetchWithAuth: fetchWithAuthMock,
+  getPhtYear: () => new Date().getFullYear(),
+  getPhtToday: () => new Date().toISOString().slice(0, 10),
 }))
 
 import InactivePage from "./page"

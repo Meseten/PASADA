@@ -49,7 +49,10 @@ def extract_docx_data(contents, default_route, current_year):
 
     # UPDATED: Fault-Tolerant Universal SBN Extractor (Ignores spaces, handles optional years)
     sbn_match = re.search(r"([A-Z]{2,5}\s*[\-\–]\s*\d{3,}(?:\s*[\-\–]\s*\d{2,4})?)", full_text, re.IGNORECASE)
-    sbn_no = re.sub(r'\s+', '', sbn_match.group(1)).replace('–', '-').strip() if sbn_match else f"{default_route[:3]}-000-{str(current_year)[-2:]}"
+    # Never invent a placeholder SBN. The old fallback ({route}-000-{yy})
+    # was rejected later by the import check and skipped without a clear
+    # error, which hid the real problem: the document has no readable SBN.
+    sbn_no = re.sub(r'\s+', '', sbn_match.group(1)).replace('–', '-').strip() if sbn_match else ""
 
     # Robust Date matching targeting multiple configurations (alpha, numeric, spaced combinations)
     date_match = re.search(r"(?:Date Issued|Given this)[:\s]*([a-zA-Z]+\s+\d{1,2},?\s+\d{4}|\d{1,2}[/\-]\d{1,2}[/\-]\d{2,4}|\d{4}[/\-]\d{1,2}[/\-]\d{1,2}|\d{1,2}[\s\-]+[a-zA-Z]{3,}[\s\-]+\d{2,4})", full_text, re.IGNORECASE)

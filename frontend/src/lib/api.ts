@@ -106,6 +106,13 @@ export const fetchWithAuth = async (endpoint: string, options: RequestInit = {})
   return response;
 }
 
+// PASADA runs on Philippine time (PHT, UTC+8, no daylight saving). The
+// browser clock can be wrong or in another timezone, so date logic uses this
+// instead of the computer's local year/date.
+const PHT_OFFSET_MS = 8 * 60 * 60 * 1000;
+export const getPhtYear = () => new Date(Date.now() + PHT_OFFSET_MS).getUTCFullYear();
+export const getPhtToday = () => new Date(Date.now() + PHT_OFFSET_MS).toISOString().slice(0, 10);
+
 interface RecordStatusInput {
   status?: string;
   operator_name?: string | null;
@@ -117,9 +124,11 @@ interface RecordStatusInput {
 export const computeRecordStatus = (member: RecordStatusInput, currentYear: number) => {
   if (member.status) return member.status; // B2: Defers to backend as authoritative
   if (!member.operator_name || member.operator_name.trim() === "") return "VACANT";
-  const issueYear = member.issue_date ? new Date(member.issue_date).getFullYear() : 0;
+  const issueStr = member.issue_date ? String(member.issue_date).slice(0, 10) : "";
+  if (issueStr && issueStr > getPhtToday()) return "FLAGGED";
+  const issueYear = member.issue_date ? Number(issueStr.slice(0, 4)) || 0 : 0;
   if (member.is_active === false || issueYear <= currentYear - 2) return "REVOKED";
-  if (issueYear === currentYear - 1) return "FLAGGED";
+  if (issueYear <= currentYear - 1) return "FLAGGED";
 
   return "ACTIVE";
 };

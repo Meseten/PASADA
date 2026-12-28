@@ -8,9 +8,12 @@ import base64
 import json
 import requests
 import os
+import re
 import uuid
 import ipaddress
-from database import SessionLocal, FranchiseRecord, get_pht_now, BASE_DIR
+from sqlalchemy import or_
+from database import (SessionLocal, FranchiseRecord, get_pht_now, BASE_DIR,
+                      SystemSettings, RouteData, ApprovalTicket, AuditLog, User)
 from datetime import datetime, timedelta
 
 def force_log(msg):
@@ -1584,12 +1587,33 @@ def _log_listener_drop_once(addr, e):
     force_log(f"[SYNC-LISTEN] dropped datagram from {addr[0] if addr else '?'}: "
               f"{kind}: {e} (further drops of this kind stay quiet for 60s)")
 
+def _normalize_base_sbn(sbn) -> str:
+    """Same base-SBN shape main.py uses: PREFIX-001, without year suffix."""
+    if not sbn:
+        return ""
+    value = str(sbn).strip().upper()
+    match = re.match(r'^(.*?)[\s\-_]+(\d{2}|19\d{2}|20\d{2})$', value)
+    base = match.group(1) if match else value
+    match = re.match(r'^(.*?)[\s\-_]+(\d+)$', base)
+    if match:
+        prefix = re.sub(r'[^A-Z0-9]', '', match.group(1))
+        num = int(match.group(2))
+        return f"{prefix}-{num:04d}" if num >= 1000 else f"{prefix}-{num:03d}"
+    clean = re.sub(r'[^A-Z0-9]', '', base)
+    match = re.match(r'^([A-Z]+)(\d+)$', clean)
+    if match:
+        prefix = match.group(1)
+        num = int(match.group(2))
+        return f"{prefix}-{num:04d}" if num >= 1000 else f"{prefix}-{num:03d}"
+    return base.replace(" ", "")
+
+
 def _active_admin_count(db, exclude: str = None) -> int:
     """How many OTHER accounts are active Admins right now (active = role
     Admin and not deactivated). Excludes the account being judged so the
     caller can ask 'would someone else still run the office?'"""
-    from database import User
-    q = db.query(User).filter(User.role == "Admin", User.is_deactivated == False)
+    q = db.query(User).filter(User.role == "Admin",
+                              or_(User.is_deactivated == False, User.is_deactivated.is_(None)))
     if exclude:
         q = q.filter(User.username != exclude)
     return q.count()
@@ -1641,7 +1665,11 @@ def _merge_incoming_users(db, incoming_users):
         incoming_flag = bool(u_item.get('is_deactivated'))
         incoming_login = _parse_ts(u_item.get('last_signin_at'))
         incoming_origin = u_item.get('create_origin') or None
+        incoming_previous = u_item.get('previous_username') or None
         existing_user = db.query(User).filter(User.username == u_item['username']).first()
+        if not existing_user and incoming_previous:
+            # A renamed account matches its old row by previous_username.
+            existing_user = db.query(User).filter(User.username == incoming_previous).first()
         if not existing_user:
             db.add(User(
                 first_name=u_item.get('first_name'),
@@ -1653,6 +1681,7 @@ def _merge_incoming_users(db, incoming_users):
                 updated_at=incoming_updated,
                 last_signin_at=incoming_login,
                 create_origin=incoming_origin,
+                previous_username=incoming_previous,
             ))
             continue
 
@@ -1710,6 +1739,14 @@ def _merge_incoming_users(db, incoming_users):
                 existing_user.role = incoming_role
             if bool(existing_user.is_deactivated) != incoming_flag:
                 existing_user.is_deactivated = incoming_flag
+            if existing_user.username != u_item['username']:
+                clash = db.query(User).filter(
+                    User.username == u_item['username'],
+                    User.id != existing_user.id).first()
+                if not clash:
+                    existing_user.username = u_item['username']
+            if incoming_previous and existing_user.previous_username != incoming_previous:
+                existing_user.previous_username = incoming_previous
             if incoming_updated is not None:
                 existing_user.updated_at = incoming_updated
         elif not origin_locked and existing_user.password_hash == "SYNCED_NO_PASSWORD" \
@@ -1735,6 +1772,108 @@ def _note_poison_row():
                   "timestamps; merged with this machine's local time.")
         _poison_rows["t"] = now
         _poison_rows["n"] = 0
+
+def _merge_incoming_support_data(db, incoming_data):
+    """Merge settings, route facts, approval tickets, audit history and
+    templates that travel with a pull. Older peers omit these keys, so every
+    section is optional and a missing key changes nothing."""
+    def _dt(value):
+        if not value:
+            return None
+        try:
+            parsed = datetime.fromisoformat(value) if isinstance(value, str) else value
+            return parsed.replace(tzinfo=None) if getattr(parsed, 'tzinfo', None) else parsed
+        except (ValueError, TypeError):
+            return None
+
+    for s in incoming_data.get("settings", []) or []:
+        local = db.query(SystemSettings).first()
+        inc_updated = _dt(s.get("updated_at"))
+        if not local:
+            db.add(SystemSettings(
+                committee_chair=s.get("committee_chair"),
+                enable_esignature=bool(s.get("enable_esignature")),
+                updated_at=inc_updated))
+        elif inc_updated and (local.updated_at is None or inc_updated > local.updated_at):
+            if s.get("committee_chair"):
+                local.committee_chair = s.get("committee_chair")
+            local.enable_esignature = bool(s.get("enable_esignature"))
+            local.updated_at = inc_updated
+
+    for r in incoming_data.get("route_data", []) or []:
+        route_name = str(r.get("route_name") or "").strip().upper()
+        if not route_name:
+            continue
+        local = db.query(RouteData).filter(RouteData.route_name == route_name).first()
+        inc_updated = _dt(r.get("updated_at"))
+        if not local:
+            db.add(RouteData(
+                route_name=route_name,
+                daily_boardings=r.get("daily_boardings"),
+                population=r.get("population"),
+                road_length_km=r.get("road_length_km"),
+                updated_at=inc_updated))
+        elif inc_updated and (local.updated_at is None or inc_updated > local.updated_at):
+            local.daily_boardings = r.get("daily_boardings")
+            local.population = r.get("population")
+            local.road_length_km = r.get("road_length_km")
+            local.updated_at = inc_updated
+
+    for t in incoming_data.get("tickets", []) or []:
+        t_id = t.get("id")
+        if not t_id:
+            continue
+        local = db.query(ApprovalTicket).filter(ApprovalTicket.id == t_id).first()
+        if not local:
+            db.add(ApprovalTicket(
+                id=t_id,
+                created_at=_dt(t.get("created_at")),
+                created_by=t.get("created_by"),
+                ticket_type=t.get("ticket_type"),
+                payload_json=t.get("payload_json"),
+                reason=t.get("reason"),
+                status=t.get("status") or "pending",
+                decided_by=t.get("decided_by"),
+                decided_at=_dt(t.get("decided_at")),
+                result_note=t.get("result_note")))
+        elif local.status == "pending" and t.get("status") in ("approved", "rejected"):
+            local.status = t.get("status")
+            local.decided_by = t.get("decided_by")
+            local.decided_at = _dt(t.get("decided_at"))
+            local.result_note = t.get("result_note")
+
+    allowed_audit = {c.name for c in AuditLog.__table__.columns}
+    for a in incoming_data.get("audit_logs", []) or []:
+        a_id = a.get("id")
+        if not a_id:
+            continue
+        if db.query(AuditLog.id).filter(AuditLog.id == a_id).first():
+            continue
+        db.add(AuditLog(**{
+            k: (_dt(v) if k == "timestamp" else v)
+            for k, v in a.items() if k in allowed_audit
+        }))
+
+    for tpl in incoming_data.get("templates", []) or []:
+        name = tpl.get("name")
+        if name not in ("template.docx", "dashboard_template.docx"):
+            continue
+        data_b64 = tpl.get("data_b64")
+        if not data_b64:
+            continue
+        try:
+            raw = base64.b64decode(data_b64)
+            target = os.path.join(BASE_DIR, name)
+            inc_mtime = float(tpl.get("mtime") or 0)
+            if os.path.exists(target) and os.path.getmtime(target) >= inc_mtime:
+                continue
+            tmp = target + ".sync.tmp"
+            with open(tmp, "wb") as f:
+                f.write(raw)
+            os.replace(tmp, target)
+            force_log(f"[SYNC] accepted template {name} from a peer ({len(raw)} bytes)")
+        except Exception as e:
+            force_log(f"[SYNC] template {name} merge skipped: {e}")
 
 def sync_with_peers():
     while not _lan_sync_stop.is_set():
@@ -1850,19 +1989,18 @@ def sync_with_peers():
                             clean_item = {k: v for k, v in item.items() if k in valid_keys}
                             existing = db.query(FranchiseRecord).filter(FranchiseRecord.id == clean_item['id']).first()
                             if not existing:
-                                # DUPLICATE-ON-RECONNECT FIX (2026-10-24): the registry's
-                                # business key is the SBN, not the row id. When both
-                                # ended up holding one record (imported on each machine,
-                                # or synced before this identity rule existed), the ids
-                                # differed and every pull used to insert a SECOND row —
-                                # doubling the live count (12,246 seen against ~6,123
-                                # real). Match by SBN first and update that row in
-                                # place, so a peer's copy fuses into ours instead of
-                                # stacking a twin next to it.
+                                # DUPLICATE-ON-RECONNECT FIX: match by ROUTE + BASE SBN,
+                                # not the exact stored SBN string. Same base SBN on two
+                                # TODA lines is valid and must not fuse across lines.
                                 peer_sbn = clean_item.get('sbn_no')
                                 if peer_sbn:
-                                    existing = db.query(FranchiseRecord).filter(
-                                        FranchiseRecord.sbn_no == peer_sbn).first()
+                                    peer_route = str(clean_item.get('route') or '').strip().upper()
+                                    peer_base = _normalize_base_sbn(peer_sbn)
+                                    for cand in db.query(FranchiseRecord).filter(
+                                            FranchiseRecord.route == peer_route).all():
+                                        if _normalize_base_sbn(cand.sbn_no) == peer_base:
+                                            existing = cand
+                                            break
                             if not existing:
                                 new_rec = FranchiseRecord(**clean_item)
                                 try:
@@ -1902,6 +2040,7 @@ def sync_with_peers():
                                             if value: setattr(existing, key, datetime.fromisoformat(value).replace(tzinfo=None))
                                         else:
                                             setattr(existing, key, value)
+                        _merge_incoming_support_data(db, incoming_data)
                         db.commit()
                         # Peer rows landed in this database: drop the short-lived
                         # dashboard and summary caches so the next screen read

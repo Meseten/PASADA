@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
-import { API_URL, fetchWithAuth } from "@/lib/api";
+import { API_URL, fetchWithAuth, getPhtYear } from "@/lib/api";
 import { loadJson } from "@/lib/load";
 
 
@@ -232,7 +232,7 @@ export default function InactiveLines() {
             showToast("Nothing to export. Change the filters or clear the search.", "error");
             return;
         }
-        const year = new Date().getFullYear();
+        const year = getPhtYear();
         const routePrefix = routeFilter === "ALL" ? "ALL_ROUTES" : routeFilter;
         const statusSuffix = statusFilter === "ALL"
             ? "INACTIVE"

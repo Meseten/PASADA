@@ -151,6 +151,10 @@ class User(Base):
     # them. Edits made on any computer keep the original fingerprint and
     # still propagate to everyone.
     create_origin = Column(String, nullable=True)
+    # PREVIOUS USERNAME (2026-12-28): records the name before a rename so a
+    # peer can match the renamed account to its old row instead of creating a
+    # second account. Cleared by nothing; kept as a small audit breadcrumb.
+    previous_username = Column(String, nullable=True)
     # ACCOUNT RECOVERY: three office-friendly security questions answered at
     # signup or from Settings. Only the bcrypt hash of each answer is stored,
     # never the text, and the hashes never leave this machine through sync.
@@ -210,6 +214,7 @@ class SystemSettings(Base):
     id = Column(Integer, primary_key=True, index=True)
     committee_chair = Column(String, default="HON. RODRIGO A. CASTILLO")
     enable_esignature = Column(Boolean, default=False)
+    updated_at = Column(DateTime, nullable=True, default=get_pht_now)
 
 class RouteData(Base):
     __tablename__ = "route_data"
@@ -220,8 +225,9 @@ class RouteData(Base):
     # from the K-Means partition and reported as unclassified, not as GREEN.
     daily_boardings = Column(Integer, nullable=True)
     # Retained as validation context only. They no longer enter the density.
-    population = Column(Integer, default=5000)      
+    population = Column(Integer, default=5000)     
     road_length_km = Column(Float, default=5.0)     
+    updated_at = Column(DateTime, nullable=True, default=get_pht_now)
 
 class ApprovalTicket(Base):
     """ADMIN APPROVAL TICKETS.
@@ -299,6 +305,13 @@ def ensure_schema_upgrades(engine):
         if "franchise_records" in existing_tables:
             conn.execute(text(
                 "UPDATE franchise_records SET is_deleted = 0 WHERE is_deleted IS NULL"
+            ))
+        # is_deactivated was also added as a nullable column, so upgraded rows
+        # read NULL. NULL means "active" (the account was never switched off),
+        # and SQL guards that ask for is_deactivated = 0 never match NULL.
+        if "users" in existing_tables:
+            conn.execute(text(
+                "UPDATE users SET is_deactivated = 0 WHERE is_deactivated IS NULL"
             ))
 
 ensure_schema_upgrades(engine)

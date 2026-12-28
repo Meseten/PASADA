@@ -145,10 +145,10 @@ export default function MassImport() {
         stopFluidProgress();         
         
         if (dbImportMode === 'restore' && !isZipBackup) {
-            showToast(`Database restored! Inserted: ${data.restored_inserted}, Updated: ${data.restored_updated}.`, "success");
+            showToast(`Database restored! Inserted: ${data.restored_inserted}, Updated: ${data.restored_updated}, Removed: ${data.restored_removed ?? 0}.`, "success");
         } else {
             if (typeof data.imported === 'number') {
-              showToast(`Database imported! Added ${data.imported} new records.`, "success");       
+              showToast(`Database imported! Added ${data.imported} new records, updated ${data.merged ?? 0}, skipped ${data.skipped ?? 0}.`, "success");
             } else {
               showToast("Database import failed: Invalid server response.", "error");
             }
@@ -162,6 +162,7 @@ export default function MassImport() {
         }         
         
         let importedTotal = 0;         
+        let mergedTotal = 0;
         let chunkErrors: string[] = [];         
         let chunksSucceeded = 0;
         const CHUNK_SIZE = 500;         
@@ -194,6 +195,7 @@ export default function MassImport() {
             
             const data = await res.json();             
             importedTotal += data.imported || 0;             
+            mergedTotal += data.merged || 0;
             
             if (data.errors && data.errors.length > 0) {               
               chunkErrors = [...chunkErrors, ...data.errors];             
@@ -208,7 +210,7 @@ export default function MassImport() {
         setServerErrors(chunkErrors);         
         
         if (chunksSucceeded > 0) {
-          showToast(`Successfully imported ${importedTotal} records for ${formattedRoute}.`, "success");         
+          showToast(`Successfully imported ${importedTotal} records for ${formattedRoute} (${mergedTotal} existing updated).`, "success");         
           window.dispatchEvent(new Event('toda_imported'));       
         } else {
           showToast(`Import failed. All ${totalChunks} chunk(s) were rejected.`, "error");
@@ -320,8 +322,8 @@ export default function MassImport() {
                  <label className="flex items-start gap-3 cursor-pointer">
                    <input type="radio" name="db_mode" checked={dbImportMode === 'merge'} onChange={() => setDbImportMode('merge')} className="mt-0.5" />
                    <div>
-                     <p className="text-sm font-bold text-slate-800 dark:text-slate-200">Merge new records only</p>
-                     <p className="text-xs text-muted-foreground font-medium">Adds new records. Existing records are skipped.</p>
+                     <p className="text-sm font-bold text-slate-800 dark:text-slate-200">Merge records</p>
+                     <p className="text-xs text-muted-foreground font-medium">Adds new records and updates matching records. Existing data is kept where the file is blank.</p>
                    </div>
                  </label>
                  <label className="flex items-start gap-3 cursor-pointer">

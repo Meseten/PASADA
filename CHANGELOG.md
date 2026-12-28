@@ -14,9 +14,59 @@ notes to `## v<version>` for the GitHub Release and leaves a fresh empty
 
 ### New
 
+- The dashboard, lists and exports now use one status rule for every record:
+  ACTIVE, FLAGGED, REVOKED or VACANT. Future issue dates stop being counted as
+  active.
+- Sync now carries settings, route facts, approval tickets, audit history and
+  uploaded templates to the other computers. User accounts renamed on one
+  computer keep their identity on the others.
+
 ### Changed
 
+- Filling a vacant slot now registers the operator as active. A change motor
+  with auto-date off no longer forces a record back to active.
+- Import and full restore match a record by its route and base SBN, so the
+  same number on two TODA lines no longer overwrites each other. Full restore
+  removes local records that are missing from the backup.
+- Force overwrite on import clears fields that are blank in the file, and the
+  import result reports how many records were merged.
+- Deleting several records uses the same route guard as deleting one record,
+  and every deleted record is named in the activity log.
+- Settings and route facts are saved with an update time so the newest change
+  wins when two computers sync. Saving settings now requires an Admin.
+- Recovery answers and passwords have a maximum length. The recovery lockout is
+  kept in the database, so a restart does not reset it.
+- Excel legends for replacement-of-unit columns follow the current year. The
+  settings year list covers 2000 through next year.
+- Dates and years on the screens use Philippine time instead of the browser
+  clock.
+
 ### Fixed
+
+- Fix Records no longer erases valid renewals dated January 1 of the current
+  year, and it leaves duplicate rows for review instead of deleting them.
+- A nightly backup that cannot be written no longer prunes older backups, so a
+  refused night cannot leave zero backups.
+- The ML engine counts only the operators renewed in the current year, and its
+  cache expires when the year changes.
+- TODA summary totals no longer include vacant slots. Dashboard counts stop at
+  today and agree with the record badges.
+- Undoing an edit no longer brings a deleted record back.
+- SBN duplicates are checked on create and edit within one route, and an undo
+  checks the same way.
+- A Word file with no readable SBN is reported as an error instead of being
+  skipped. A failed PDF conversion now returns a DOCX name and type that match
+  the real file.
+- Certificate files include the SBN and a unique suffix, so two operators with
+  the same name no longer overwrite each other in a batch or ZIP export.
+- Route rename keeps the daily boardings of the renamed line, rejects a blank
+  new name, and stops when the destination already has records.
+- Admin diagnostics sees encrypted backups. Admin needed counts only active
+  Admins. Admin Restore now closes pending restore tickets.
+- Renaming a user saves an update time so the change reaches other computers.
+- The masterlist export on a route page follows the search box.
+- The legacy NULL account flag is cleared on upgrade so Admin checks count
+  accounts correctly.
 
 ## v0.82.29
 

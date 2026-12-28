@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Search, SearchX, ArchiveX, Loader2, CheckCircle, XCircle, AlertCircle, Globe, Edit, Printer, History, Eye, Trash2, Shield, FileText, CheckCircle2, X, Download, Undo2 } from "lucide-react"
-import { API_URL, fetchWithAuth } from "@/lib/api"
+import { API_URL, fetchWithAuth, getPhtToday, getPhtYear } from "@/lib/api"
 import { loadJson } from "@/lib/load"
 import { readSavePreview } from "@/lib/record-prefs"
 import { saveRecord, savedSummary, stripLocalAddress } from "@/lib/record-transaction"
@@ -33,6 +33,7 @@ interface Member {
   issue_date: string;
   valid_until: string;
   is_active: boolean;
+  status?: string;
 }
 
 interface LogEntry {
@@ -119,7 +120,8 @@ function GlobalSearchClient() {
     valid_until: ""
   })
 
-  const currentYear = new Date().getFullYear()
+  const currentYear = getPhtYear()
+  const todayStr = getPhtToday()
 
   const showToast = useCallback((message: string, type: 'success' | 'error' = 'success', options?: { undo?: () => void, ttl?: number }) => {
     const id = Date.now()
@@ -609,19 +611,27 @@ function GlobalSearchClient() {
                   </TableRow>
                 ) : (
                   paginatedMembers.map((member) => {
-                    const issueYear = member.issue_date ? new Date(member.issue_date).getFullYear() : 0;
-                    const isVacant = !member.operator_name || member.operator_name.trim() === "";
+                    const issueStr = member.issue_date ? String(member.issue_date).slice(0, 10) : "";
+                    const issueYear = member.issue_date ? Number(issueStr.slice(0, 4)) || 0 : 0;
+                    const rowStatus = member.status || (
+                      !member.operator_name || member.operator_name.trim() === "" ? "VACANT"
+                      : issueStr && issueStr > todayStr ? "FLAGGED"
+                      : (member.is_active === false || issueYear <= currentYear - 2) ? "REVOKED"
+                      : issueYear <= currentYear - 1 ? "FLAGGED"
+                      : "ACTIVE"
+                    );
+                    const isVacant = rowStatus === "VACANT";
                     
                     let rowColor = "hover:bg-muted/30 transition-colors duration-200";
                     let statusBadge = <Badge variant="outline" className="bg-green-500/10 text-green-700 border-green-500/20 dark:text-green-400 font-bold tracking-wide shadow-sm"><CheckCircle className="h-3 w-3 mr-1"/> Active</Badge>;
                     
-                    if (isVacant) {
+                    if (rowStatus === "VACANT") {
                       rowColor = "bg-blue-50/60 dark:bg-blue-950/20 hover:bg-blue-100/80 dark:hover:bg-blue-900/30 transition-colors duration-200";
                       statusBadge = <Badge variant="outline" className="bg-blue-500/10 text-blue-700 border-blue-500/20 dark:text-blue-400 font-bold tracking-wide shadow-sm">VACANT</Badge>;
-                    } else if (member.is_active === false || issueYear <= currentYear - 2) {
+                    } else if (rowStatus === "REVOKED") {
                       rowColor = "bg-red-50/60 dark:bg-red-950/20 hover:bg-red-100/80 dark:hover:bg-red-900/30 transition-colors duration-200";
                       statusBadge = <Badge variant="outline" className="bg-red-500/10 text-red-700 border-red-500/20 dark:text-red-400 font-bold tracking-wide shadow-sm"><XCircle className="h-3 w-3 mr-1"/> Revoked</Badge>;
-                    } else if (issueYear === currentYear - 1) {
+                    } else if (rowStatus === "FLAGGED") {
                       rowColor = "bg-amber-50/60 dark:bg-amber-950/20 hover:bg-amber-100/80 dark:hover:bg-amber-900/30 transition-colors duration-200";
                       statusBadge = <Badge variant="outline" className="bg-amber-500/10 text-amber-700 border-amber-500/20 dark:text-amber-400 font-bold tracking-wide shadow-sm"><AlertCircle className="h-3 w-3 mr-1"/> 1-Year Non-Renewal</Badge>;
                     }

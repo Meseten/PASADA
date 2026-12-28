@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 // OfficeAccounts lives in the Admin Console now — having it in Settings too
 // was a duplicate surface for the same data.
-import { API_URL, fetchWithAuth } from "@/lib/api";
+import { API_URL, fetchWithAuth, getPhtToday, getPhtYear } from "@/lib/api";
 import { readAutoChangeMotorDate, readSavePreview, writeAutoChangeMotorDate, writeSavePreview } from "@/lib/record-prefs";
 import { useStoredString } from "@/lib/client-store";
 import { PIN_MIN_LENGTH, PIN_PATTERN, removePin, savePin, verifyPin } from "@/lib/pin-lock";
@@ -284,7 +284,7 @@ export default function Settings() {
   const role = typeof window !== "undefined" ? localStorage.getItem("pasada_role") || "Clerk" : "Clerk";
   const isAdmin = role === "Admin";
 
-  const currentYear = new Date().getFullYear();
+  const currentYear = getPhtYear();
   
   const showToast = useCallback((message: string, type: 'success' | 'error' = 'success') => {
     const id = Date.now();
@@ -296,7 +296,7 @@ export default function Settings() {
 
   useEffect(() => {
     const years: number[] = [];
-    for (let i = currentYear; i >= 2020; i--) years.push(i);
+    for (let i = currentYear + 1; i >= 2000; i--) years.push(i);
     // The preference reads run from a callback so the effect body never sets
     // state synchronously during a render.
     Promise.resolve().then(() => {
@@ -486,7 +486,7 @@ export default function Settings() {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `PASADA_BACKUP_${new Date().toISOString().slice(0, 10)}${extension}`;
+      a.download = `PASADA_BACKUP_${getPhtToday()}${extension}`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);

@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Shield } from "lucide-react";
 import type { RecordForm } from "@/lib/record-transaction";
+import { getPhtToday, getPhtYear } from "@/lib/api";
 
 // The one Edit / Renew form. A TODA line and Global Search edit the same
 // record, so they render the same dialog from this file: same fields, same
@@ -35,12 +36,10 @@ export default function RecordEditDialog({
   onSubmit,
   onShowPreview,
 }: RecordEditDialogProps) {
-  const currentYear = new Date().getFullYear();
+  const currentYear = getPhtYear();
 
   const setToday = () => {
-    const now = new Date();
-    const value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-    onFormChange({ issue_date: value });
+    onFormChange({ issue_date: getPhtToday() });
   };
 
   return (

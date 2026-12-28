@@ -17,6 +17,8 @@ vi.mock("@/lib/api", () => ({
   API_URL: "http://test.local",
   fetchWithAuth: fetchWithAuthMock,
   resolveAutoChangeMotorDate: (v: string | null) => v === "true",
+  getPhtYear: () => new Date().getFullYear(),
+  getPhtToday: () => new Date().toISOString().slice(0, 10),
 }))
 
 vi.mock("@/components/ui/confirm-dialog", () => ({

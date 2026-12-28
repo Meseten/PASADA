@@ -29,6 +29,7 @@ import shutil
 import sqlite3
 import tempfile
 import calendar
+import base64
 import uuid
 import platform
 import time
@@ -48,7 +49,7 @@ import starlette.formparsers
 import uvicorn
 
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy import func, create_engine, inspect, text
+from sqlalchemy import func, create_engine, inspect, text, or_
 from sqlalchemy.exc import IntegrityError
 
 from jose import JWTError, jwt
@@ -195,33 +196,30 @@ def automated_background_tasks():
                     os.makedirs(backup_dir)
                 
                 db_path = os.path.join(BASE_DIR, 'pasada_production.db')
+                backup_written = None
                 if os.path.exists(db_path):
                     # One writer for both archive types. It encrypts when a key
                     # is configured, and refuses to write anything when
                     # encrypted archives exist but the key is missing: silence
                     # there would quietly downgrade the office to plaintext.
-                    _nightly_backup_and_track(db_path, backup_dir, today_str, track_file)
+                    backup_written = _nightly_backup_and_track(db_path, backup_dir, today_str, track_file)
                 
-                # ISO 25010 Reliability: backup retention policy. Panatilihin
-                # lang ang huling 30 araw ng backup ZIP; lahat ng mas luma ay
-                # kasama na ng desktop hard drive kung sasapatin, pero ang
-                # unang 30 araw ay sapat para sa anumang makatwirang rollback.
-                try:
-                    cutoff = (now - timedelta(days=30)).strftime('%Y-%m-%d')
-                    for old_name in os.listdir(backup_dir):
-                        # Both .zip (plain) and .psdb (encrypted) archives age
-                        # out on the same 30-day rule; compare the date inside
-                        # the name, not the whole filename (extensions sort
-                        # differently).
-                        day = old_name[len("PASADA_Backup_"):][:10] if old_name.startswith("PASADA_Backup_") else ""
-                        if len(day) == 10 and day < cutoff:
-                            try:
-                                os.remove(os.path.join(backup_dir, old_name))
-                                force_log(f"Backup retention: removed old backup {old_name}")
-                            except OSError:
-                                pass
-                except Exception as prune_err:
-                    force_log(f"Backup retention sweep failed: {prune_err}")
+                # Retention runs ONLY after a new backup was really written.
+                # Before, a refused backup still deleted the old ones, so a
+                # failed night could leave zero backups.
+                if backup_written:
+                    try:
+                        cutoff = (now - timedelta(days=30)).strftime('%Y-%m-%d')
+                        for old_name in os.listdir(backup_dir):
+                            day = old_name[len("PASADA_Backup_"):][:10] if old_name.startswith("PASADA_Backup_") else ""
+                            if len(day) == 10 and day < cutoff:
+                                try:
+                                    os.remove(os.path.join(backup_dir, old_name))
+                                    force_log(f"Backup retention: removed old backup {old_name}")
+                                except OSError:
+                                    pass
+                    except Exception as prune_err:
+                        force_log(f"Backup retention sweep failed: {prune_err}")
                 
                 # The day is marked done by _nightly_backup_and_track only when
                 # a file was actually written, so a refused backup retries as
@@ -555,6 +553,9 @@ class RouteDataUpdate(BaseModel):
 
 class BulkDeleteRequest(BaseModel):
     sbn_list: List[str]
+    # Optional route guard: when one base SBN exists on two TODA lines, the
+    # caller must name the line (same rule as single delete).
+    route: Optional[str] = None
 
 class SignupRequest(BaseModel):
     first_name: str = Field(min_length=1, max_length=60)
@@ -664,7 +665,7 @@ def _other_active_admin_exists(db: Session, current_user: User) -> bool:
     """
     return db.query(User).filter(
         User.role == "Admin",
-        User.is_deactivated == False,
+        or_(User.is_deactivated == False, User.is_deactivated.is_(None)),
         User.id != current_user.id,
     ).count() > 0
 
@@ -681,12 +682,17 @@ def compute_record_status(record: FranchiseRecord) -> str:
     is_vacant = not record.operator_name or str(record.operator_name).strip() == ""
     if is_vacant:
         return "VACANT"
-    issue_year = record.issue_date.year if record.issue_date else 0
-    current_year = get_pht_now().year
-    
+    now = get_pht_now()
+    current_year = now.year
+    issue_date = record.issue_date
+    # A future issue date is not active yet. Mark it for review so the
+    # status agrees with the dashboard, which never counts future dates.
+    if issue_date and issue_date.date() > now.date():
+        return "FLAGGED"
+    issue_year = issue_date.year if issue_date else 0
     if getattr(record, 'is_active', True) is False or issue_year <= current_year - 2:
         return "REVOKED"
-    if issue_year == current_year - 1:
+    if issue_year <= current_year - 1:
         return "FLAGGED"
     return "ACTIVE"
 
@@ -930,21 +936,25 @@ def get_dominant_driving_route(db: Session, route_name: str) -> str:
     return ""
 
 def deduplicate_records_by_base_sbn(records):
+    # One row per (route, base SBN). The same base SBN on two different TODA
+    # lines is a real office situation (moved operator, reused number), so it
+    # must never hide the other route's row in lists, stats or exports.
     unique_map = {}
     for r in records:
         if getattr(r, 'is_deleted', False): continue
         base_id = normalize_base_sbn(r.sbn_no)
         r.sbn_no = base_id
-        if base_id not in unique_map:
-            unique_map[base_id] = r
+        key = (r.route, base_id)
+        if key not in unique_map:
+            unique_map[key] = r
         else:
-            curr_existing = unique_map[base_id]
+            curr_existing = unique_map[key]
             curr_year = get_record_year(curr_existing.issue_date)
             new_year = get_record_year(r.issue_date)
             if new_year > curr_year:
-                unique_map[base_id] = r
+                unique_map[key] = r
             elif new_year == curr_year and (r.operator_name and str(r.operator_name).strip() and not str(curr_existing.operator_name).strip()):
-                unique_map[base_id] = r
+                unique_map[key] = r
     return list(unique_map.values())
 
 def get_all_deduplicated_records(db: Session):
@@ -1140,18 +1150,25 @@ def get_toda_summary_data(db: Session):
     route_counts = {}
     route_totals = {}
     
+    routes_seen = set()
     for r in deduped_all:
+        routes_seen.add(r.route)
+        is_vacant = not r.operator_name or str(r.operator_name).strip() == ""
+        if is_vacant:
+            # Vacant slots are not operators. The old total included them,
+            # so the grand total looked higher than the real registry.
+            continue
         route_totals[r.route] = route_totals.get(r.route, 0) + 1
-        if r.issue_date and r.issue_date.year == current_year and r.operator_name and str(r.operator_name).strip() != "":
+        if compute_record_status(r) == "ACTIVE":
             route_counts[r.route] = route_counts.get(r.route, 0) + 1
             
     rows = [
         {
             "route": ROUTE_DISPLAY_MAP.get(route, route),
-            "total": route_totals[route], 
+            "total": route_totals.get(route, 0), 
             "renewed": route_counts.get(route, 0)
         } 
-        for route in sorted(route_totals.keys())
+        for route in sorted(routes_seen)
     ]
     
     total_toda = len(rows)
@@ -1221,11 +1238,12 @@ def delete_single_operator(identifier: str, route: Optional[str] = None,
         target_route = r.route
         r.is_deleted = True 
         r.updated_at = get_pht_now()
+        log_action(db, get_full_name(current_user), "DELETE_RECORD", r.id, r.route,
+                   f"Soft deleted operator record {clean_sbn}.")
         
     db.commit()
     invalidate_ml_cache(target_route)
     clear_api_caches()
-    log_action(db, get_full_name(current_user), "DELETE_RECORD", identifier, "ALL", f"Soft deleted operator record {clean_sbn}.")
     sync_engine.notify_records_changed()
     return {"message": f"{count} operator(s) deleted successfully."}
 
@@ -1239,6 +1257,7 @@ def delete_bulk_operators(payload: BulkDeleteRequest, current_user: User = Depen
                 FranchiseRecord.id == identifier,
                 FranchiseRecord.is_deleted == False
             ).all()
+            clean_sbn = records[0].sbn_no if records else identifier
         else:
             clean_sbn = normalize_base_sbn(identifier)
             # same fix as single delete: hanapin din yung may year suffix (BAT-002-26)
@@ -1246,15 +1265,31 @@ def delete_bulk_operators(payload: BulkDeleteRequest, current_user: User = Depen
                 ((FranchiseRecord.sbn_no == clean_sbn) | (FranchiseRecord.sbn_no == identifier.upper()) | (FranchiseRecord.sbn_no.like(f"{clean_sbn}-%"))) &
                 (FranchiseRecord.is_deleted == False)
             ).all()
+
+        # Same ambiguity rule as single delete: the same base SBN on two
+        # lines must not delete both lines when no route was named.
+        if payload.route:
+            wanted_route = alias_route(payload.route)
+            records = [r for r in records if r.route == wanted_route]
+        elif len({r.route for r in records}) > 1:
+            routes_found = sorted({r.route for r in records})
+            raise HTTPException(
+                status_code=409,
+                detail=f"SBN {identifier} exists on more than one route ({', '.join(routes_found)}). "
+                       "Choose the route before deleting, so the wrong line is not touched.",
+            )
             
         for r in records:
+            if r.is_deleted:
+                continue
             r.is_deleted = True 
             r.updated_at = get_pht_now()
             deleted_count += 1
+            log_action(db, get_full_name(current_user), "BULK_DELETE", r.id, r.route,
+                       f"Bulk deleted operator record {clean_sbn}.")
     db.commit()
     invalidate_ml_cache() 
     clear_api_caches()
-    log_action(db, get_full_name(current_user), "BULK_DELETE", "0", "ALL", f"Bulk deleted {deleted_count} operator record(s).")
     sync_engine.notify_records_changed()
     return {"message": f"{deleted_count} operator(s) deleted successfully."}
 
@@ -1359,12 +1394,17 @@ def revert_to_edit_snapshot(record_id: str, log_id: str, current_user: User = De
         raise HTTPException(status_code=400, detail="This entry has no saved 'before' values to go back to.")
 
     restored_sbn = str(snapshot.get("sbn_no") or "").strip().upper()
+    restored_route = alias_route(snapshot.get("route") or record.route or "")
+    restored_base = normalize_base_sbn(restored_sbn) if restored_sbn else ""
     conflict = None
-    if restored_sbn and restored_sbn != str(record.sbn_no or "").strip().upper():
-        conflict = db.query(FranchiseRecord).filter(
-            FranchiseRecord.sbn_no == restored_sbn,
-            FranchiseRecord.id != record.id,
-            FranchiseRecord.is_deleted == False).first()
+    if restored_base:
+        for other in db.query(FranchiseRecord).filter(
+                FranchiseRecord.route == restored_route,
+                FranchiseRecord.id != record.id,
+                FranchiseRecord.is_deleted == False).all():
+            if normalize_base_sbn(other.sbn_no) == restored_base:
+                conflict = other
+                break
     if conflict:
         raise HTTPException(status_code=409, detail=(
             f"Cannot undo: SBN {restored_sbn} is now used by another record "
@@ -1377,7 +1417,7 @@ def revert_to_edit_snapshot(record_id: str, log_id: str, current_user: User = De
     for date_field in ("issue_date", "valid_until"):
         raw = snapshot.get(date_field)
         setattr(record, date_field, datetime.fromisoformat(raw) if raw else None)
-    record.is_deleted = False
+    # An undo changes values only. It never brings a deleted record back.
     record.updated_at = get_pht_now()
     try:
         db.commit()
@@ -1423,8 +1463,8 @@ def rename_route(route_name: str, payload: RouteRenameRequest, current_user: Use
     # DIRECTLY with a mandatory written reason for the audit log; a Clerk
     # files a ticket for the Admin. No second-Admin approval gate anymore.
     old_route = alias_route(route_name)
+    new_route_check = alias_route(payload.new_route_name)
     if current_user.role != "Admin":
-        new_route_check = alias_route(payload.new_route_name)
         if db.query(ApprovalTicket).filter(
                 ApprovalTicket.ticket_type == "route_rename",
                 ApprovalTicket.status == "pending",
@@ -1457,8 +1497,17 @@ def rename_route(route_name: str, payload: RouteRenameRequest, current_user: Use
                             detail="Type a short reason for this rename so the audit log records why.")
 
     new_route = alias_route(payload.new_route_name)
-    new_route = alias_route(payload.new_route_name)
-    new_prefix = payload.new_prefix.strip().upper()
+    new_prefix = (payload.new_prefix or "").strip().upper()
+    if not new_route:
+        raise HTTPException(status_code=400,
+                            detail="New route name is required.")
+    if new_route != old_route:
+        dest = db.query(FranchiseRecord).filter(
+            FranchiseRecord.route == new_route,
+            FranchiseRecord.is_deleted == False).first()
+        if dest:
+            raise HTTPException(status_code=409,
+                                detail=f"Route {new_route} already has records. Choose a different route name.")
     
     records = db.query(FranchiseRecord).filter(FranchiseRecord.route == old_route, FranchiseRecord.is_deleted == False).all()
     if not records:
@@ -1487,7 +1536,14 @@ def rename_route(route_name: str, payload: RouteRenameRequest, current_user: Use
     if old_route_info and old_route != new_route:
         new_route_info = db.query(RouteData).filter(RouteData.route_name == new_route).first()
         if not new_route_info:
-            db.add(RouteData(route_name=new_route, population=old_route_info.population, road_length_km=old_route_info.road_length_km))
+            db.add(RouteData(route_name=new_route, population=old_route_info.population,
+                             road_length_km=old_route_info.road_length_km,
+                             daily_boardings=old_route_info.daily_boardings,
+                             updated_at=get_pht_now()))
+        else:
+            if new_route_info.daily_boardings is None:
+                new_route_info.daily_boardings = old_route_info.daily_boardings
+            new_route_info.updated_at = get_pht_now()
         db.delete(old_route_info)
         
     db.commit()
@@ -1496,6 +1552,7 @@ def rename_route(route_name: str, payload: RouteRenameRequest, current_user: Use
     clear_api_caches()
     log_action(db, get_full_name(current_user), "RENAME_ROUTE", "0", new_route,
                f"Single-admin override: renamed route {old_route} to {new_route} with prefix {new_prefix}. Updated {count} records. Reason: {reason}")
+    sync_engine.notify_records_changed()
     return {"status": "success", "message": f"Successfully renamed {count} records to {new_route}.", "new_route": new_route}
 
 # --- ADMIN APPROVAL TICKETS -------------------------------------------
@@ -1591,7 +1648,7 @@ def approve_ticket(ticket_id: str, decision: TicketDecision = None, current_user
         if target_check and target_check.role == "Admin":
             others = db.query(User).filter(
                 User.role == "Admin",
-                User.is_deactivated == False,
+                or_(User.is_deactivated == False, User.is_deactivated.is_(None)),
                 User.id != target_check.id,
             ).count()
             if others == 0:
@@ -1609,6 +1666,7 @@ def approve_ticket(ticket_id: str, decision: TicketDecision = None, current_user
         db.commit()
         invalidate_ml_cache(route_to_delete)
         clear_api_caches()
+        sync_engine.notify_records_changed()
         ticket.result_note = f"Deleted {count} records in {route_to_delete}."
         log_action(db, admin_name, "DELETE_ROUTE", ticket.id, route_to_delete,
                    f"Approved ticket: deleted route '{route_to_delete}' ({count} records). Requested by {ticket.created_by}.")
@@ -1617,6 +1675,13 @@ def approve_ticket(ticket_id: str, decision: TicketDecision = None, current_user
         new_route = alias_route(payload.get("new_route_name", ""))
         new_prefix = str(payload.get("new_prefix", "")).strip().upper()
         new_driving = str(payload.get("new_driving_route", "")).strip().upper()
+        if not new_route or not new_prefix:
+            ticket.status = "rejected"
+            ticket.decided_by = admin_name
+            ticket.decided_at = get_pht_now()
+            ticket.result_note = "Rejected automatically: new route name and SBN prefix are required."
+            db.commit()
+            raise HTTPException(status_code=400, detail="New route name and SBN prefix are required; ticket rejected automatically.")
         records = db.query(FranchiseRecord).filter(FranchiseRecord.route == old_route, FranchiseRecord.is_deleted == False).all()
         if not records:
             ticket.status = "rejected"
@@ -1625,6 +1690,17 @@ def approve_ticket(ticket_id: str, decision: TicketDecision = None, current_user
             ticket.result_note = "Rejected automatically: the route has no active records anymore."
             db.commit()
             raise HTTPException(status_code=404, detail="Route has no active records; ticket rejected automatically.")
+        if new_route != old_route:
+            dest = db.query(FranchiseRecord).filter(
+                FranchiseRecord.route == new_route,
+                FranchiseRecord.is_deleted == False).first()
+            if dest:
+                ticket.status = "rejected"
+                ticket.decided_by = admin_name
+                ticket.decided_at = get_pht_now()
+                ticket.result_note = f"Rejected automatically: route {new_route} already has records."
+                db.commit()
+                raise HTTPException(status_code=409, detail=f"Route {new_route} already has records; ticket rejected automatically.")
         count = 0
         for r in records:
             r.route = new_route
@@ -1643,12 +1719,20 @@ def approve_ticket(ticket_id: str, decision: TicketDecision = None, current_user
         if old_route_info and old_route != new_route:
             new_route_info = db.query(RouteData).filter(RouteData.route_name == new_route).first()
             if not new_route_info:
-                db.add(RouteData(route_name=new_route, population=old_route_info.population, road_length_km=old_route_info.road_length_km))
+                db.add(RouteData(route_name=new_route, population=old_route_info.population,
+                                 road_length_km=old_route_info.road_length_km,
+                                 daily_boardings=old_route_info.daily_boardings,
+                                 updated_at=get_pht_now()))
+            else:
+                if new_route_info.daily_boardings is None:
+                    new_route_info.daily_boardings = old_route_info.daily_boardings
+                new_route_info.updated_at = get_pht_now()
             db.delete(old_route_info)
         db.commit()
         invalidate_ml_cache(old_route)
         invalidate_ml_cache(new_route)
         clear_api_caches()
+        sync_engine.notify_records_changed()
         ticket.result_note = f"Renamed {count} records: {old_route} is now {new_route}."
         log_action(db, admin_name, "RENAME_ROUTE", ticket.id, new_route,
                    f"Approved ticket: renamed {old_route} to {new_route} ({count} records). Requested by {ticket.created_by}.")
@@ -1674,6 +1758,7 @@ def approve_ticket(ticket_id: str, decision: TicketDecision = None, current_user
         for rl in restored_routes:
             invalidate_ml_cache(rl)
         clear_api_caches()
+        sync_engine.notify_records_changed()
         ticket.result_note = (
             f"Restored {restored} record(s)."
             if restored > 0
@@ -1817,20 +1902,54 @@ def file_restore_ticket(payload: dict, current_user: User = Depends(get_current_
             raise HTTPException(status_code=400,
                                 detail="Type a short reason for this restore so the audit log records why.")
         restored = 0
+        restored_ids = set()
+        restored_routes = set()
         for rid in record_ids:
             rec = db.query(FranchiseRecord).filter(FranchiseRecord.id == rid).first()
             if rec and rec.is_deleted:
                 rec.is_deleted = False
                 rec.updated_at = get_pht_now()
                 restored += 1
+                restored_ids.add(rec.id)
+                restored_routes.add(rec.route)
                 # PER-RECORD TRAIL: RESTORE_DIRECT lands in the record's own
                 # History, the Activity Logs, and rides the LAN sync via the
                 # updated_at bump below.
                 log_action(db, get_full_name(current_user), "RESTORE_DIRECT", rec.id, rec.route,
                            f"Restored directly by the Admin (no ticket needed). Reason: {reason}")
+
+        # CLOSE PENDING TICKETS for records the Admin just restored directly.
+        # Without this a stale ticket stayed in the queue and its later
+        # approval could confuse the office.
+        closed_ticket_ids = []
+        if restored_ids:
+            now = get_pht_now()
+            pending = db.query(ApprovalTicket).filter(
+                ApprovalTicket.ticket_type == "record_restore",
+                ApprovalTicket.status == "pending").all()
+            for t in pending:
+                try:
+                    ids = json.loads(t.payload_json or "{}").get("record_ids", [])
+                except (ValueError, TypeError):
+                    ids = []
+                if not ids:
+                    continue
+                if all(str(i) in restored_ids or db.query(FranchiseRecord).filter(
+                        FranchiseRecord.id == str(i), FranchiseRecord.is_deleted == False).first()
+                       for i in ids):
+                    t.status = "approved"
+                    t.decided_by = get_full_name(current_user)
+                    t.decided_at = now
+                    t.result_note = "Restored directly by the Admin (no ticket step needed)."
+                    closed_ticket_ids.append(t.id)
+
         db.commit()
+        for rl in restored_routes:
+            invalidate_ml_cache(rl)
         clear_api_caches()
-        return {"status": "success", "message": f"Restored {restored} record(s)."}
+        sync_engine.notify_records_changed()
+        return {"status": "success", "message": f"Restored {restored} record(s).",
+                "closed_ticket_ids": closed_ticket_ids}
 
     if db.query(ApprovalTicket).filter(ApprovalTicket.ticket_type == "record_restore",
                                        ApprovalTicket.status == "pending").first():
@@ -1867,9 +1986,9 @@ def refresh_database(current_user: User = Depends(get_current_user), db: Session
     fixed_balsahan = repair_balsahan_addresses_from_history(db)
     all_records = db.query(FranchiseRecord).filter(FranchiseRecord.is_deleted == False).all()
     route_sbn_map = {}
+    duplicate_count = 0
     deleted_count = 0
     updated_count = 0
-    current_year = get_pht_now().year
     
     for r in all_records:
         r.route = alias_route(r.route) # Ensure silent fix
@@ -1887,12 +2006,9 @@ def refresh_database(current_user: User = Depends(get_current_user), db: Session
             r.sbn_no = clean_sbn
             updated_count += 1
 
-        if r.issue_date and r.issue_date.month == 1 and r.issue_date.day == 1 and r.issue_date.year == current_year:
-            r.issue_date = None
-            r.valid_until = None
-            r.is_active = False
-            updated_count += 1
-        
+        # VALID RENEWALS ARE NEVER CLEARED HERE. The old rule erased every
+        # issue date of January 1 of the current year, which deleted real
+        # renewals entered on New Year's Day.
         is_vacant = not r.operator_name or str(r.operator_name).strip() == ""
         if is_vacant:
             if r.is_active != False or r.issue_date is not None:
@@ -1905,24 +2021,9 @@ def refresh_database(current_user: User = Depends(get_current_user), db: Session
         if key not in route_sbn_map:
             route_sbn_map[key] = r
         else:
-            existing = route_sbn_map[key]
-            existing_year = get_record_year(existing.issue_date)
-            current_year_val = get_record_year(r.issue_date)
-            
-            if current_year_val > existing_year:
-                existing.is_deleted = True
-                existing.updated_at = get_pht_now()
-                route_sbn_map[key] = r
-                deleted_count += 1
-            elif current_year_val == existing_year and (r.operator_name and str(r.operator_name).strip() and not str(existing.operator_name).strip()):
-                existing.is_deleted = True
-                existing.updated_at = get_pht_now()
-                route_sbn_map[key] = r
-                deleted_count += 1
-            else:
-                r.is_deleted = True
-                r.updated_at = get_pht_now()
-                deleted_count += 1
+            # Never erase a duplicate silently. Leave both rows untouched and
+            # report the count; the Admin Console has a review-and-clean tool.
+            duplicate_count += 1
     
     for key, record in route_sbn_map.items():
         is_vacant = not record.operator_name or str(record.operator_name).strip() == ""
@@ -1941,11 +2042,16 @@ def refresh_database(current_user: User = Depends(get_current_user), db: Session
     db.commit()
     invalidate_ml_cache() 
     clear_api_caches()
-    log_action(db, get_full_name(current_user), "REFRESH_DB", "0", "ALL", f"Fixed wrong dates and route names, repaired {fixed_balsahan} address(es) from history, and removed {deleted_count} duplicate entries.")
+    sync_engine.notify_records_changed()
+    log_action(db, get_full_name(current_user), "REFRESH_DB", "0", "ALL",
+               f"Fixed route names and invalid SBNs, repaired {fixed_balsahan} address(es) from history. "
+               f"Removed {deleted_count} invalid-SBN row(s). Found {duplicate_count} duplicate row(s) for review.")
     fixed_note = f" Repaired {fixed_balsahan} Balsahan address(es) from record history." if fixed_balsahan else ""
+    dup_note = (f" Found {duplicate_count} duplicate record(s) on the same route and SBN. "
+                "Use the Admin Console Duplicates tool to review them." if duplicate_count else "")
     return {
         "status": "success",
-        "message": f"Finished. Removed {deleted_count} duplicate records. Remaining records: {len(route_sbn_map)}.{fixed_note}"
+        "message": f"Finished. Removed {deleted_count} invalid-SBN record(s). Remaining records: {len(route_sbn_map)}.{fixed_note}{dup_note}"
     }
 
 @app.post("/signup")
@@ -2249,27 +2355,33 @@ _recovery_attempts = {}
 _recovery_lock = threading.Lock()
 
 class RecoverySetup(BaseModel):
-    q1: str
-    q2: str
-    q3: str
-    a1: str
-    a2: str
-    a3: str
+    q1: str = Field(min_length=1, max_length=200)
+    q2: str = Field(min_length=1, max_length=200)
+    q3: str = Field(min_length=1, max_length=200)
+    a1: str = Field(min_length=2, max_length=500)
+    a2: str = Field(min_length=2, max_length=500)
+    a3: str = Field(min_length=2, max_length=500)
 
 class RecoveryQuestions(BaseModel):
-    username: str
+    username: str = Field(min_length=1, max_length=60)
 
 class RecoveryAnswers(BaseModel):
-    username: str
-    a1: str
-    a2: str
-    a3: str
-    new_password: str
+    username: str = Field(min_length=1, max_length=60)
+    a1: str = Field(max_length=500)
+    a2: str = Field(max_length=500)
+    a3: str = Field(max_length=500)
+    new_password: str = Field(min_length=8, max_length=72)
 
-def _recovery_guard(username: str):
-    """Shared rate limiter for the two recovery endpoints."""
+def _recovery_lock_key(username: str) -> str:
+    return f"RECOVERY:{username}"
+
+def _recovery_guard(username: str, db: Session = None):
+    """Shared rate limiter for the two recovery endpoints. The lock is
+    mirrored in the database, like login lockout, so a restart does not
+    reset it."""
+    key = _recovery_lock_key(username)
     with _recovery_lock:
-        failed, locked_until = _recovery_attempts.get(username, (0, 0))
+        failed, locked_until = _recovery_attempts.get(key, (0, 0))
         now = time.monotonic()
         if locked_until and now < locked_until:
             mins = max(1, int(locked_until - now) // 60)
@@ -2277,14 +2389,28 @@ def _recovery_guard(username: str):
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail=f"Too many recovery attempts. Try again in {mins} minute(s)."
             )
-        return failed
+    if db is not None:
+        p_failed, p_until = _load_persisted_lock(key, db)
+        if p_until > time.time():
+            mins = max(1, int(p_until - time.time()) // 60)
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Too many recovery attempts. Try again in {mins} minute(s)."
+            )
+        if not failed and p_failed:
+            failed = p_failed
+    return failed
 
 def _recovery_fail(username: str, db: Session, stage: str):
+    key = _recovery_lock_key(username)
     with _recovery_lock:
-        failed, _ = _recovery_attempts.get(username, (0, 0))
+        failed, _ = _recovery_attempts.get(key, (0, 0))
         failed += 1
         locked_until = time.monotonic() + RECOVERY_LOCKOUT_SECONDS if failed >= RECOVERY_MAX_ATTEMPTS else 0
-        _recovery_attempts[username] = (failed, locked_until)
+        _recovery_attempts[key] = (failed, locked_until)
+    if db is not None:
+        wall_until = time.time() + (locked_until - time.monotonic() if locked_until else 0)
+        _persist_lock(key, failed, wall_until, db)
     log_action(db, username, "RECOVERY_FAILED", "0", "SYSTEM", f"Account recovery failed at {stage}.")
     if failed >= RECOVERY_MAX_ATTEMPTS:
         raise HTTPException(
@@ -2295,8 +2421,11 @@ def _recovery_fail(username: str, db: Session, stage: str):
     raise HTTPException(status_code=400, detail=f"Incorrect answer(s). {remaining} attempt(s) left before lockout.")
 
 def _recovery_ok(username: str, db: Session, stage: str):
+    key = _recovery_lock_key(username)
     with _recovery_lock:
-        _recovery_attempts.pop(username, None)
+        _recovery_attempts.pop(key, None)
+    if db is not None:
+        _clear_persisted_lock(key, db)
     log_action(db, username, "RECOVERY_STEP", "0", "SYSTEM", f"Account recovery passed {stage}.")
 
 def _normalize_answer(answer: str) -> str:
@@ -2309,7 +2438,7 @@ def get_recovery_questions(username: str, request: Request, db: Session = Depend
     # A wrong username gets the same empty list as one without recovery set:
     # do not reveal which accounts exist.
     username_upper = username.strip().upper()
-    _recovery_guard(username_upper)
+    _recovery_guard(username_upper, db)
     user = db.query(User).filter(User.username == username_upper).first()
     if not user or not (user.security_q1 and user.security_q2 and user.security_q3):
         raise HTTPException(status_code=404, detail="No security questions are set up for this account. Ask an administrator to reset your password on this computer.")
@@ -2323,7 +2452,7 @@ def recovery_reset(payload: RecoveryAnswers, request: Request, db: Session = Dep
     # and set the new password. Verification uses constant-time bcrypt verify
     # per answer; a wrong username counts the same as a wrong answer.
     username_upper = payload.username.strip().upper()
-    _recovery_guard(username_upper)
+    _recovery_guard(username_upper, db)
     user = db.query(User).filter(User.username == username_upper).first()
     # LAST-RESORT ADMIN RECOVERY. Security questions are stored only on the
     # machine that set them, so an office whose accounts arrived through LAN
@@ -2426,6 +2555,8 @@ def update_username(payload: UsernameUpdate, current_user: User = Depends(get_cu
     
     old_username = current_user.username
     current_user.username = payload.new_username.upper()
+    current_user.previous_username = old_username
+    current_user.updated_at = get_pht_now()
     db.commit()
     # HEARTBEAT: username changes roam with the account; wake the others now.
     sync_engine.notify_users_changed()
@@ -2462,7 +2593,7 @@ class UserRoleChange(BaseModel):
 
 @app.get("/admin/needed")
 def admin_needed(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    return {"needed": db.query(User).filter(User.role == "Admin").count() == 0}
+    return {"needed": len(_active_admins(db)) == 0}
 
 @app.post("/admin/bootstrap")
 def admin_bootstrap(payload: AdminBootstrap, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -2538,7 +2669,7 @@ def admin_set_user_role(payload: UserRoleChange, current_user: User = Depends(ge
     if old_role == "Admin" and new_role != "Admin":
         other_admins = db.query(User).filter(
             User.role == "Admin",
-            User.is_deactivated == False,  # noqa: E712
+            or_(User.is_deactivated == False, User.is_deactivated.is_(None)),
             User.id != target.id,
         ).count()
         if other_admins == 0:
@@ -2659,9 +2790,12 @@ def get_settings(current_user: User = Depends(get_current_user), db: Session = D
 
 @app.put("/settings")
 def update_settings(settings: SettingsUpdate, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_admin(current_user)
     sys_settings = init_settings(db)
     sys_settings.committee_chair = settings.committee_chair
+    sys_settings.updated_at = get_pht_now()
     db.commit()
+    sync_engine.notify_records_changed()
     log_action(db, get_full_name(current_user), "UPDATE_SETTINGS", "0", "SYSTEM", "Updated Global Committee Settings")
     return {"status": "success"}
 
@@ -2705,9 +2839,11 @@ def update_route_data(route_name: str, payload: RouteDataUpdate, current_user: U
             route_info.population = payload.population
         if payload.road_length_km is not None:
             route_info.road_length_km = payload.road_length_km
+    route_info.updated_at = get_pht_now()
     db.commit()
     invalidate_ml_cache(route_name) 
     clear_api_caches()
+    sync_engine.notify_records_changed()
     log_action(db, get_full_name(current_user), "UPDATE_ROUTE_DATA", "0", route_name, f"Updated X2 and X3 factors.")
     return {"status": "success", "message": f"Updated demographic data for {route_name}"}
 
@@ -3133,9 +3269,36 @@ def sync_pull(since: str, request: Request, db: Session = Depends(get_db)):
     # historical updated_at values) is then pulled once in full instead of
     # never.
     peer_max = db.query(func.max(FranchiseRecord.updated_at)).scalar()
+
+    def _rows(model, rows):
+        return [{c.name: getattr(row, c.name) for c in model.__table__.columns} for row in rows]
+
+    # SUPPORT DATA travels with the registry: settings, route facts, approval
+    # tickets and recent audit history. Before, only records and accounts
+    # synced, so a second computer could not see tickets or settings changes.
+    templates = []
+    for tpl_name in ("template.docx", "dashboard_template.docx"):
+        tpl_path = os.path.join(BASE_DIR, tpl_name)
+        if os.path.isfile(tpl_path):
+            try:
+                with open(tpl_path, "rb") as tf:
+                    raw = tf.read()
+                templates.append({
+                    "name": tpl_name,
+                    "mtime": os.path.getmtime(tpl_path),
+                    "data_b64": base64.b64encode(raw).decode("ascii"),
+                })
+            except OSError:
+                pass
+
     payload = {
         "records": [attach_status(r) for r in records],
         "users": safe_users,
+        "settings": _rows(SystemSettings, db.query(SystemSettings).all()),
+        "route_data": _rows(RouteData, db.query(RouteData).all()),
+        "tickets": _rows(ApprovalTicket, db.query(ApprovalTicket).all()),
+        "audit_logs": _rows(AuditLog, db.query(AuditLog).filter(AuditLog.timestamp >= target_time).all()),
+        "templates": templates,
         "server_max_updated_at": peer_max.isoformat() if peer_max else None,
         "record_count": db.query(FranchiseRecord).count(),
     }
@@ -3281,6 +3444,7 @@ async def upload_template(template_key: str, file: UploadFile = File(...),
     log_action(db=db, clerk_name=get_full_name(current_user), action="TEMPLATE_UPLOAD",
                target_id="0", target_route="SYSTEM",
                details=f"Uploaded new {filename} ({len(data)} bytes, found placeholders: {', '.join(sorted(token_counts)) or 'none'}).")
+    sync_engine.notify_records_changed()
     return {"status": "success", "template": filename, "size": len(data),
             "recognized_tokens": recognized,
             "found_tokens": sorted(token_counts),
@@ -3308,7 +3472,8 @@ def admin_diagnostics(current_user: User = Depends(get_current_user), db: Sessio
     backup_dir = os.path.join(BASE_DIR, "backups")
     latest_backup = None
     if os.path.isdir(backup_dir):
-        candidates = [f for f in os.listdir(backup_dir) if f.endswith(".zip")]
+        candidates = [f for f in os.listdir(backup_dir)
+                      if f.lower().endswith(".zip") or f.lower().endswith(backup_crypto.EXTENSION.lower())]
         if candidates:
             newest = max(candidates, key=lambda f: os.path.getmtime(os.path.join(backup_dir, f)))
             latest_backup = {
@@ -3426,6 +3591,17 @@ def create_franchise(record: FranchiseCreate, current_user: User = Depends(get_c
     if not record.driving_route or str(record.driving_route).strip() == "":
         record.driving_route = get_dominant_driving_route(db, record.route) or record.route
 
+    # ROUTE-AWARE SBN CHECK: the same base SBN on two TODA lines is valid,
+    # but two active rows on the SAME line are a duplicate.
+    new_base = normalize_base_sbn(record.sbn_no)
+    if new_base:
+        for other in db.query(FranchiseRecord).filter(
+                FranchiseRecord.route == record.route,
+                FranchiseRecord.is_deleted == False).all():
+            if normalize_base_sbn(other.sbn_no) == new_base:
+                raise HTTPException(status_code=400,
+                                    detail=f"SBN {new_base} already exists on route {record.route}. Use a different SBN.")
+
     # original_sbn_no ay hindi column — form bookkeeping lang yan para sa renewal detection.
     update_data = record.model_dump(exclude={'issue_date', 'valid_until', 'original_sbn_no'})
     new_record = FranchiseRecord(
@@ -3526,6 +3702,17 @@ def update_franchise(
     record.plate_no = sanitize_plate(record.plate_no, record.chassis_no, record.motor_no)
     
     is_vacant = not record.operator_name or str(record.operator_name).strip() == ""
+    was_vacant = not db_record.operator_name or str(db_record.operator_name).strip() == ""
+
+    # A new/edited SBN must not collide with another active row on the route.
+    if new_base_sbn:
+        for other in db.query(FranchiseRecord).filter(
+                FranchiseRecord.route == record.route,
+                FranchiseRecord.id != db_record.id,
+                FranchiseRecord.is_deleted == False).all():
+            if normalize_base_sbn(other.sbn_no) == new_base_sbn:
+                raise HTTPException(status_code=400,
+                                    detail=f"SBN {new_base_sbn} already exists on route {record.route}. Use a different SBN.")
     
     current_time = get_pht_now()
     
@@ -3571,12 +3758,23 @@ def update_franchise(
     old_make = norm_spec(db_record.make)
     old_operator = str(db_record.operator_name or "").strip().upper()
 
+    # Any edit that changes real fields gets a fresh timestamp so the change
+    # reaches other computers on the next sync pull.
+    db_record.updated_at = current_time
+
     if is_vacant:
         db_record.is_active = False
         db_record.issue_date = None
         db_record.valid_until = None
     else:
-        if motor_specs_changed:
+        # FILLING A VACANT SLOT is a new registration. Without this branch a
+        # filled slot kept is_active=False and stayed REVOKED.
+        if was_vacant and not sbn_edited and not motor_specs_changed:
+            is_renewal = True
+            db_record.issue_date = manual_issue if manual_issue else current_time
+            db_record.valid_until = manual_valid if manual_valid else datetime(db_record.issue_date.year, 12, 31)
+            db_record.is_active = determine_status(db_record.issue_date)
+        elif motor_specs_changed:
             is_change_motor = True
             if user_changed_issue:
                 db_record.issue_date = manual_issue
@@ -3587,14 +3785,15 @@ def update_franchise(
             else:
                 if user_changed_valid:
                     db_record.valid_until = manual_valid
-                    
-            db_record.is_active = True
+            # Auto-date OFF keeps the old date. is_active follows that date,
+            # not an unconditional True (which resurrected revoked records).
+            db_record.is_active = determine_status(db_record.issue_date) if db_record.issue_date else True
             
         elif sbn_edited: 
             is_renewal = True
             db_record.issue_date = manual_issue if user_changed_issue else current_time
             db_record.valid_until = manual_valid if user_changed_valid else datetime(db_record.issue_date.year, 12, 31)
-            db_record.is_active = True
+            db_record.is_active = determine_status(db_record.issue_date)
 
         else:
             if user_changed_issue: 
@@ -3762,46 +3961,35 @@ async def upload_database_file(file: UploadFile = File(...),
         imported_records = temp_db.query(FranchiseRecord).all()
         db = SessionLocal()
         
-        existing_ids = {r.id for r in db.query(FranchiseRecord.id).all()}
-
-        # SAME SBN, DIFFERENT ROW ID: a backup taken on the other computer (or
-        # before a reinstall) carries that machine's ids. Merging by id alone
-        # inserted a second row for every record, which is how a registry of
-        # ~6,100 once read 12,246. Fuse by SBN instead.
+                # MATCH ON ROUTE + BASE SBN (and by id). A backup from the other
+        # computer carries that machine's ids. Matching only by SBN mixed up
+        # the same base number used on two different TODA lines.
+        existing_by_id = {rec.id: rec for rec in db.query(FranchiseRecord).all()}
         existing_by_sbn = {}
-        # ACTIVE ROWS WIN a shared SBN: fusing into a tombstone would hide the
-        # imported record behind a deleted one. 
         for rec in db.query(FranchiseRecord).filter(FranchiseRecord.is_deleted == False).all():
-            existing_by_sbn.setdefault(normalize_base_sbn(rec.sbn_no), rec)
+            existing_by_sbn.setdefault((alias_route(rec.route or ""), normalize_base_sbn(rec.sbn_no)), rec)
         for rec in db.query(FranchiseRecord).all():
-            existing_by_sbn.setdefault(normalize_base_sbn(rec.sbn_no), rec)
+            existing_by_sbn.setdefault((alias_route(rec.route or ""), normalize_base_sbn(rec.sbn_no)), rec)
 
         new_count = 0
         skipped_count = 0
         merged_count = 0
-
-        def _newer(a, b):
-            """Later of two timestamps, tolerating the None on old rows."""
-            if not a: return b
-            if not b: return a
-            return max(a, b)
+        now = get_pht_now()
 
         for r in imported_records:
             if getattr(r, 'is_deleted', False):
                 skipped_count += 1
                 continue
 
-            if r.id in existing_ids:
-                skipped_count += 1
-                continue
-
             is_vac = not r.operator_name or str(r.operator_name).strip() == ""
             base_sbn = normalize_base_sbn(r.sbn_no)
-            twin = existing_by_sbn.get(base_sbn)
+            route_key = alias_route(r.route or "")
+            twin = existing_by_id.get(r.id)
+            if twin is None:
+                twin = existing_by_sbn.get((route_key, base_sbn))
             if twin is not None and getattr(twin, "is_deleted", False):
                 # Merging a backup is not a restore: a record the office
-                # deliberately deleted stays deleted here. (Use Full Restore
-                # for that.) Counting it as skipped keeps the report honest.
+                # deliberately deleted stays deleted here.
                 skipped_count += 1
                 continue
             if twin is not None:
@@ -3816,30 +4004,33 @@ async def upload_database_file(file: UploadFile = File(...),
                 twin.chassis_no = twin.chassis_no or r.chassis_no
                 twin.make = twin.make or r.make
                 twin.plate_no = twin.plate_no or r.plate_no
+                twin.driving_route = twin.driving_route or r.driving_route
                 twin.is_active = bool(twin.is_active) or bool(r.is_active)
-                twin.updated_at = _newer(twin.updated_at, r.updated_at)
+                twin.updated_at = now
                 merged_count += 1
                 continue
 
             new_record = FranchiseRecord(
-                id=r.id, sbn_no=format_sbn_with_year(r.sbn_no, r.issue_date, is_vac), operator_name=r.operator_name,
+                id=r.id, sbn_no=format_sbn_with_year(r.sbn_no, r.issue_date, is_vac),
+                operator_name=r.operator_name,
                 address=clean_imported_address(r.address), motor_no=r.motor_no, chassis_no=r.chassis_no,
-                make=r.make, plate_no=r.plate_no, route=alias_route(r.route),
+                make=r.make, plate_no=r.plate_no, route=route_key,
                 driving_route=r.driving_route, issue_date=r.issue_date,
                 valid_until=r.valid_until, is_active=r.is_active,
                 processed_by=get_full_name(current_user), 
-                updated_at=r.updated_at
+                updated_at=now
             )
             db.add(new_record)
-            existing_ids.add(r.id)
-            existing_by_sbn[base_sbn] = new_record
+            existing_by_id[r.id] = new_record
+            existing_by_sbn[(route_key, base_sbn)] = new_record
             new_count += 1
             
         db.commit()
         invalidate_ml_cache()
         clear_api_caches()
+        sync_engine.notify_records_changed()
         log_action(db, get_full_name(current_user), "DATABASE_MIGRATION", "0", "ALL",
-                   f"Merged {new_count} new records and {merged_count} matching SBNs from .db file. Skipped {skipped_count}.")
+                   f"Merged {new_count} new records and {merged_count} matching route/SBNs from .db file. Skipped {skipped_count}.")
         return {"imported": new_count, "merged": merged_count, "skipped": skipped_count}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -3908,39 +4099,61 @@ async def restore_database_file(file: UploadFile = File(...),
         restored_inserted = 0
         
         valid_keys = {c.name for c in FranchiseRecord.__table__.columns}
-        # A restore from another computer's backup carries that machine's ids;
-        # matching on id alone inserted a duplicate for every record. The SBN
-        # is the business key, so a row with a new id but a known SBN is an
-        # UPDATE of the local row, not a second copy.
-        existing_by_sbn = {}
+        now = get_pht_now()
+        # Match by id, then by ROUTE + BASE SBN (never SBN alone: two TODA
+        # lines can share a base number).
+        existing_by_id = {rec.id: rec for rec in db.query(FranchiseRecord).all()}
+        existing_by_key = {}
         for rec in db.query(FranchiseRecord).filter(FranchiseRecord.is_deleted == False).all():
-            existing_by_sbn.setdefault(normalize_base_sbn(rec.sbn_no), rec)
+            existing_by_key.setdefault((alias_route(rec.route or ""), normalize_base_sbn(rec.sbn_no)), rec)
         for rec in db.query(FranchiseRecord).all():
-            existing_by_sbn.setdefault(normalize_base_sbn(rec.sbn_no), rec)
+            existing_by_key.setdefault((alias_route(rec.route or ""), normalize_base_sbn(rec.sbn_no)), rec)
 
+        imported_ids = set()
+        imported_keys = set()
         for r in imported_records:
-            existing = db.query(FranchiseRecord).filter(FranchiseRecord.id == r.id).first()
-            if not existing:
-                existing = existing_by_sbn.get(normalize_base_sbn(r.sbn_no))
+            r_route = alias_route(r.route or "")
+            r_key = (r_route, normalize_base_sbn(r.sbn_no))
+            imported_ids.add(r.id)
+            imported_keys.add(r_key)
+            existing = existing_by_id.get(r.id)
+            if existing is None:
+                existing = existing_by_key.get(r_key)
             if existing:
                 for key in valid_keys:
-                    if key == 'id':
-                        continue  # keep the local id: history and tickets point at it
+                    if key in ('id', 'updated_at'):
+                        continue  # keep local id; always stamp fresh sync time
                     setattr(existing, key, getattr(r, key))
+                existing.updated_at = now
                 restored_updated += 1
             else:
-                clean_kwargs = {key: getattr(r, key) for key in valid_keys}
+                clean_kwargs = {key: getattr(r, key) for key in valid_keys if key != 'updated_at'}
+                clean_kwargs['updated_at'] = now
                 new_rec = FranchiseRecord(**clean_kwargs)
                 db.add(new_rec)
-                existing_by_sbn[normalize_base_sbn(r.sbn_no)] = new_rec
+                existing_by_id[new_rec.id] = new_rec
+                existing_by_key[r_key] = new_rec
                 restored_inserted += 1
-            
+
+        # FULL RESTORE means the result matches the backup. Local rows that
+        # are not in the backup become tombstones so every computer removes
+        # them too (they used to stay behind as extra records).
+        restored_removed = 0
+        for rec in db.query(FranchiseRecord).filter(FranchiseRecord.is_deleted == False).all():
+            rec_key = (alias_route(rec.route or ""), normalize_base_sbn(rec.sbn_no))
+            if rec.id not in imported_ids and rec_key not in imported_keys:
+                rec.is_deleted = True
+                rec.updated_at = now
+                restored_removed += 1
+        
         db.commit()
         invalidate_ml_cache()
         clear_api_caches()
-        log_action(db, get_full_name(current_user), "DATABASE_RESTORE", "0", "ALL", f"Restored DB: {restored_updated} updated, {restored_inserted} inserted.")
+        log_action(db, get_full_name(current_user), "DATABASE_RESTORE", "0", "ALL",
+                   f"Restored DB: {restored_updated} updated, {restored_inserted} inserted, {restored_removed} removed.")
         sync_engine.notify_records_changed()
-        return {"restored_updated": restored_updated, "restored_inserted": restored_inserted}
+        return {"restored_updated": restored_updated, "restored_inserted": restored_inserted,
+                "restored_removed": restored_removed}
     except Exception as e:
         if db: db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
@@ -4435,6 +4648,7 @@ def dedupe_duplicate_records(dry_run: bool = True,
         db.commit()
         invalidate_ml_cache()
         clear_api_caches()
+        sync_engine.notify_records_changed()
         log_action(db, get_full_name(current_user), "DEDUPE", "0", "ALL",
                    f"Removed {retired} duplicate row(s) across {len(groups)} route/SBN group(s).")
     return {"dry_run": dry_run, "groups": len(groups), "would_retire": retired,
@@ -4536,6 +4750,7 @@ async def upload_bulk_files(
     route_name = alias_route(route_name)
     full_name = get_full_name(current_user)
     imported_count = 0
+    merged_count = 0
     current_time = get_pht_now()
     error_log = [] 
     
@@ -4640,20 +4855,27 @@ async def upload_bulk_files(
                             existing_record.sbn_no = format_sbn_with_year(incoming_base_sbn, parsed_date, is_vacant)
                             
                             if force_overwrite:
-                                if name and str(name).strip(): existing_record.operator_name = str(name).strip().upper()
-                                if address and str(address).strip(): existing_record.address = clean_imported_address(address)
-                                if make and str(make).strip(): existing_record.make = str(make).strip().upper()
-                                if clean_plate and str(clean_plate).strip(): existing_record.plate_no = str(clean_plate).strip().upper()
-                                if chassis and str(chassis).strip(): existing_record.chassis_no = str(chassis).strip().upper()
-                                if motor and str(motor).strip(): existing_record.motor_no = str(motor).strip().upper()
+                                # FORCE OVERWRITE replaces the whole row. Blank
+                                # cells clear the old value (they used to keep it).
+                                existing_record.operator_name = str(name).strip().upper() if name and str(name).strip() else ""
+                                existing_record.address = clean_imported_address(address) if address and str(address).strip() else ""
+                                existing_record.make = str(make).strip().upper() if make and str(make).strip() else ""
+                                existing_record.plate_no = str(clean_plate).strip().upper() if clean_plate and str(clean_plate).strip() else ""
+                                existing_record.chassis_no = str(chassis).strip().upper() if chassis and str(chassis).strip() else ""
+                                existing_record.motor_no = str(motor).strip().upper() if motor and str(motor).strip() else ""
                             else:
-                                if name and str(name).strip(): existing_record.operator_name = str(name).strip().upper()
+                                if is_vacant:
+                                    existing_record.operator_name = ""
+                                elif name and str(name).strip():
+                                    existing_record.operator_name = str(name).strip().upper()
                                 existing_record.address = set_if_blank(existing_record.address, clean_imported_address(address))
                                 existing_record.make = set_if_blank(existing_record.make, make)
                                 existing_record.plate_no = set_if_blank(existing_record.plate_no, clean_plate)
                                 existing_record.chassis_no = set_if_blank(existing_record.chassis_no, chassis)
                                 existing_record.motor_no = set_if_blank(existing_record.motor_no, motor)
+                            existing_record.updated_at = current_time
                             imported_count += 1
+                            merged_count += 1
                     else:
                         record = FranchiseRecord(
                             sbn_no=format_sbn_with_year(incoming_base_sbn, parsed_date, is_vacant),
@@ -4670,6 +4892,10 @@ async def upload_bulk_files(
 
             elif file.filename.endswith(".docx"):
                 extracted = extract_docx_data(contents, route_name, current_time.year)
+                # A document with no readable SBN is an error, not a silent skip.
+                if not extracted.get('sbn_no') or extract_sbn_integer(normalize_base_sbn(extracted['sbn_no'])) in (None, 0):
+                    error_log.append(f"Failed importing {file.filename}: no readable SBN found in the document.")
+                    continue
                 is_vacant = not extracted['operator_name'] or str(extracted['operator_name']).strip() == ""
                 issue_date = parse_safe_date(extracted['issue_date'], current_time.year)
                 
@@ -4687,20 +4913,30 @@ async def upload_bulk_files(
                         incoming_base_sbn = normalize_base_sbn(existing_record.sbn_no)
 
                 if existing_record:
-                    if extracted['operator_name'] and str(extracted['operator_name']).strip():
-                        existing_record.operator_name = str(extracted['operator_name']).strip().upper()
-                    if extracted['address'] and str(extracted['address']).strip():
-                        existing_record.address = clean_imported_address(extracted['address'])
-                    if extracted['make'] and str(extracted['make']).strip():
-                        existing_record.make = str(extracted['make']).strip().upper()
-                    if extracted.get('driving_route') and str(extracted['driving_route']).strip():
-                        existing_record.driving_route = str(extracted['driving_route']).strip().upper()
-                    if clean_plate and str(clean_plate).strip():
-                        existing_record.plate_no = str(clean_plate).strip().upper()
-                    if extracted['chassis_no'] and str(extracted['chassis_no']).strip():
-                        existing_record.chassis_no = str(extracted['chassis_no']).strip().upper()
-                    if extracted['motor_no'] and str(extracted['motor_no']).strip():
-                        existing_record.motor_no = str(extracted['motor_no']).strip().upper()
+                    if force_overwrite:
+                        existing_record.operator_name = str(extracted['operator_name']).strip().upper() if extracted['operator_name'] else ""
+                        existing_record.address = clean_imported_address(extracted['address']) if extracted['address'] else ""
+                        existing_record.make = str(extracted['make']).strip().upper() if extracted['make'] else ""
+                        existing_record.driving_route = str(extracted.get('driving_route') or "").strip().upper()
+                        existing_record.plate_no = str(clean_plate).strip().upper() if clean_plate else ""
+                        existing_record.chassis_no = str(extracted['chassis_no']).strip().upper() if extracted['chassis_no'] else ""
+                        existing_record.motor_no = str(extracted['motor_no']).strip().upper() if extracted['motor_no'] else ""
+                    else:
+                        if extracted['operator_name'] and str(extracted['operator_name']).strip():
+                            existing_record.operator_name = str(extracted['operator_name']).strip().upper()
+                        if extracted['address'] and str(extracted['address']).strip():
+                            existing_record.address = clean_imported_address(extracted['address'])
+                        if extracted['make'] and str(extracted['make']).strip():
+                            existing_record.make = str(extracted['make']).strip().upper()
+                        if extracted.get('driving_route') and str(extracted['driving_route']).strip():
+                            existing_record.driving_route = str(extracted['driving_route']).strip().upper()
+                        if clean_plate and str(clean_plate).strip():
+                            existing_record.plate_no = str(clean_plate).strip().upper()
+
+                        if extracted['chassis_no'] and str(extracted['chassis_no']).strip():
+                            existing_record.chassis_no = str(extracted['chassis_no']).strip().upper()
+                        if extracted['motor_no'] and str(extracted['motor_no']).strip():
+                            existing_record.motor_no = str(extracted['motor_no']).strip().upper()
 
                     doc_year = get_record_year(issue_date)
                     existing_year = get_record_year(existing_record.issue_date)
@@ -4708,30 +4944,32 @@ async def upload_bulk_files(
                         existing_record.issue_date = issue_date
                         existing_record.valid_until = datetime(issue_date.year, 12, 31) if issue_date else None
                         existing_record.is_active = False if is_vacant else determine_status(issue_date)
+                    if is_vacant:
+                        existing_record.operator_name = ""
                     
                     existing_record.sbn_no = format_sbn_with_year(incoming_base_sbn, existing_record.issue_date, is_vacant)
+                    existing_record.updated_at = current_time
                     imported_count += 1
+                    merged_count += 1
                 else:
-                    sbn_int = extract_sbn_integer(incoming_base_sbn)
-                    if sbn_int is None or sbn_int != 0:
-                        record = FranchiseRecord(
-                            sbn_no=format_sbn_with_year(incoming_base_sbn, issue_date, is_vacant),
-                            operator_name=extracted['operator_name'].upper() if extracted['operator_name'] else "",
-                            address=clean_imported_address(extracted['address']),
-                            motor_no=extracted['motor_no'].upper() if extracted['motor_no'] else "",
-                            plate_no=clean_plate.upper() if clean_plate else "",
-                            chassis_no=extracted['chassis_no'].upper() if extracted['chassis_no'] else "",
-                            make=extracted['make'].upper() if extracted['make'] else "",
-                            route=route_name,
-                            driving_route=extracted['driving_route'].upper() if extracted.get('driving_route') else "",
-                            issue_date=issue_date,
-                            valid_until=datetime(issue_date.year, 12, 31) if issue_date else None,
-                            processed_by=full_name,
-                            is_active=False if is_vacant else determine_status(issue_date)
-                        )
-                        db.add(record)
-                        sbn_map[incoming_base_sbn] = record
-                        imported_count += 1
+                    record = FranchiseRecord(
+                        sbn_no=format_sbn_with_year(incoming_base_sbn, issue_date, is_vacant),
+                        operator_name=extracted['operator_name'].upper() if extracted['operator_name'] else "",
+                        address=clean_imported_address(extracted['address']),
+                        motor_no=extracted['motor_no'].upper() if extracted['motor_no'] else "",
+                        plate_no=clean_plate.upper() if clean_plate else "",
+                        chassis_no=extracted['chassis_no'].upper() if extracted['chassis_no'] else "",
+                        make=extracted['make'].upper() if extracted['make'] else "",
+                        route=route_name,
+                        driving_route=extracted['driving_route'].upper() if extracted.get('driving_route') else "",
+                        issue_date=issue_date,
+                        valid_until=datetime(issue_date.year, 12, 31) if issue_date else None,
+                        processed_by=full_name,
+                        is_active=False if is_vacant else determine_status(issue_date)
+                    )
+                    db.add(record)
+                    sbn_map[incoming_base_sbn] = record
+                    imported_count += 1
         except Exception as e:
             # ISO 25010 Functional Suitability: per-file error reporting with
             # the real cause (missing header, corrupt file), so a silent 0-row
@@ -4753,13 +4991,15 @@ async def upload_bulk_files(
         db.commit()
 
     clear_api_caches()
-    log_msg = f"Imported/Updated {imported_count} records. Errors: {len(error_log)}"
+    sync_engine.notify_records_changed()
+    log_msg = f"Imported/Updated {imported_count} records ({merged_count} merged). Errors: {len(error_log)}"
     if force_overwrite:
         log_msg += " (FORCE OVERWRITE)"
     log_action(db, "SYSTEM_MIGRATION", "IMPORT", "0", route_name, log_msg)
     
     return {
         "imported": imported_count,
+        "merged": merged_count,
         "errors": error_log
     }
 
@@ -4814,7 +5054,10 @@ async def generate_doc(record_id: str, current_user: User = Depends(get_current_
     
     if os.path.exists(doc_path):
         log_action(db, get_full_name(current_user), "PRINT_MTOP", record.id, record.route, f"Generated MTOP Document for SBN {full_sbn}")
-        headers = {'Content-Disposition': f'attachment; filename="{full_sbn}.pdf"'}
+        # When PDF conversion fails the server returns the DOCX. Name and
+        # media type must match the real file (it used to say .pdf anyway).
+        ext = "pdf" if media_type == "application/pdf" else "docx"
+        headers = {'Content-Disposition': f'attachment; filename="{full_sbn}.{ext}"'}
         return FileResponse(path=doc_path, headers=headers, media_type=media_type)
         
     raise HTTPException(status_code=500)
@@ -4832,8 +5075,10 @@ async def generate_batch_docs(payload: BatchGenerateRequest, current_user: User 
     settings = init_settings(db)
     committee_data = {"committee_chair": settings.committee_chair}
     
-    # 1. Fetch all records in a single fast DB query
-    records = db.query(FranchiseRecord).filter(FranchiseRecord.id.in_(payload.record_ids)).all()
+    # 1. Fetch all records in a single fast DB query (deleted rows refused)
+    records = db.query(FranchiseRecord).filter(
+        FranchiseRecord.id.in_(payload.record_ids),
+        FranchiseRecord.is_deleted == False).all()
     if not records:
         raise HTTPException(status_code=404, detail="No valid records found.")
 
@@ -5089,9 +5334,9 @@ def _write_masterlist_sheet(ws, rows: list, current_year: int, inactive_only: bo
 
     for cell, label, fill in (
         ("I3", "VACANT", fill_vacant),
-        ("I4", "2024-2025", fill_y2_1),
-        ("I5", "2019-2023", fill_y3_7),
-        ("I6", "2018", fill_y8),
+        ("I4", f"{current_year - 2}-{current_year - 1}", fill_y2_1),
+        ("I5", f"{current_year - 7}-{current_year - 3}", fill_y3_7),
+        ("I6", f"{current_year - 8} and older", fill_y8),
     ):
         ws[cell] = label
         ws[cell].font = calibri_11_bold
@@ -5291,15 +5536,15 @@ def export_toda_masterlist(route_name: str, status_filter: str = "ALL", search: 
         ws['I3'].font = calibri_11_bold
         ws['I3'].fill = fill_vacant
         
-        ws['I4'] = "2024-2025"
+        ws['I4'] = f"{current_year - 2}-{current_year - 1}"
         ws['I4'].font = calibri_11_bold
         ws['I4'].fill = fill_y2_1
         
-        ws['I5'] = "2019-2023"
+        ws['I5'] = f"{current_year - 7}-{current_year - 3}"
         ws['I5'].font = calibri_11_bold
         ws['I5'].fill = fill_y3_7
         
-        ws['I6'] = "2018"
+        ws['I6'] = f"{current_year - 8} and older"
         ws['I6'].font = calibri_11_bold
         ws['I6'].fill = fill_y8
 
@@ -5382,11 +5627,10 @@ def get_route_distribution(db: Session = Depends(get_db), current_user: User = D
     if time.time() - _ROUTE_DIST_CACHE["time"] < 60 and _ROUTE_DIST_CACHE["data"]:
         return _ROUTE_DIST_CACHE["data"]
         
-    current_year = get_pht_now().year
     deduped_all = get_all_deduplicated_records(db)
     route_counts = {}
     for r in deduped_all:
-        if r.issue_date and r.issue_date.year == current_year and r.operator_name and str(r.operator_name).strip() != "":
+        if compute_record_status(r) == "ACTIVE":
             route_counts[r.route] = route_counts.get(r.route, 0) + 1
     route_data = [{"route": route, "count": count} for route, count in sorted(route_counts.items())]
     
@@ -5411,27 +5655,33 @@ def get_global_stats(db: Session = Depends(get_db), current_user: User = Depends
     current_time = get_pht_now()
     current_year = current_time.year
     current_month = current_time.month
-    today_str = current_time.strftime('%Y-%m-%d')
-    start_of_week = (current_time - timedelta(days=current_time.weekday())).strftime('%Y-%m-%d')
+    today_date = current_time.date()
+    start_of_week_date = (current_time - timedelta(days=current_time.weekday())).date()
     
     deduped_all = get_all_deduplicated_records(db)
     total_system_capacity = len(deduped_all)
-    vacant_slots = sum(1 for r in deduped_all if not r.operator_name or str(r.operator_name).strip() == "")
+    statuses = [(r, compute_record_status(r)) for r in deduped_all]
     
-    active_operators = sum(1 for r in deduped_all if r.issue_date and r.issue_date.year == current_year and r.operator_name and str(r.operator_name).strip() != "")
-    flagged_pending = sum(1 for r in deduped_all if r.issue_date and r.issue_date.year == current_year - 1 and r.operator_name and str(r.operator_name).strip() != "")
-    inactive_and_vacant = sum(1 for r in deduped_all if (not r.operator_name or str(r.operator_name).strip() == "") or (r.issue_date and r.issue_date.year <= current_year - 2) or not r.issue_date)
+    # Counts follow the SAME computed status shown in tables and exports, so
+    # the dashboard pie can never disagree with a record's badge. Future
+    # issue dates are not counted as active, and counts stop at today.
+    active_operators = sum(1 for _, s in statuses if s == "ACTIVE")
+    flagged_pending = sum(1 for _, s in statuses if s == "FLAGGED")
+    inactive_and_vacant = sum(1 for _, s in statuses if s in ("REVOKED", "VACANT"))
 
-    daily_apps = sum(1 for r in deduped_all if r.issue_date and r.issue_date.strftime('%Y-%m-%d') == today_str)
-    weekly_apps = sum(1 for r in deduped_all if r.issue_date and r.issue_date.strftime('%Y-%m-%d') >= start_of_week)
-    monthly_apps = sum(1 for r in deduped_all if r.issue_date and r.issue_date.year == current_year and r.issue_date.month == current_month)
+    daily_apps = sum(1 for r in deduped_all if r.issue_date and r.issue_date.date() == today_date)
+    weekly_apps = sum(1 for r in deduped_all
+                      if r.issue_date and start_of_week_date <= r.issue_date.date() <= today_date)
+    monthly_apps = sum(1 for r in deduped_all
+                       if r.issue_date and r.issue_date.year == current_year
+                       and r.issue_date.month == current_month and r.issue_date.date() <= today_date)
     yearly_apps = active_operators
 
     route_counts = {}
     route_totals = {}
-    for r in deduped_all:
+    for r, s in statuses:
         route_totals[r.route] = route_totals.get(r.route, 0) + 1
-        if r.issue_date and r.issue_date.year == current_year and r.operator_name and str(r.operator_name).strip() != "":
+        if s == "ACTIVE":
             route_counts[r.route] = route_counts.get(r.route, 0) + 1
             
     route_data = [
@@ -5450,7 +5700,7 @@ def get_global_stats(db: Session = Depends(get_db), current_user: User = Depends
     days_map = {'0': 'Sun', '1': 'Mon', '2': 'Tue', '3': 'Wed', '4': 'Thu', '5': 'Fri', '6': 'Sat'}
     daily_trend_dict = {d: 0 for d in ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']}
     for r in deduped_all:
-        if r.issue_date:
+        if r.issue_date and r.issue_date.date() <= today_date:
             day_idx = r.issue_date.strftime('%w')
             if day_idx in days_map:
                 daily_trend_dict[days_map[day_idx]] += 1
@@ -5461,7 +5711,7 @@ def get_global_stats(db: Session = Depends(get_db), current_user: User = Depends
         target_date = current_time - timedelta(days=current_time.weekday() + (i * 7))
         start_str = target_date.strftime('%Y-%m-%d')
         end_str = (target_date + timedelta(days=6)).strftime('%Y-%m-%d')
-        count = sum(1 for r in deduped_all if r.issue_date and start_str <= r.issue_date.strftime('%Y-%m-%d') <= end_str)
+        count = sum(1 for r in deduped_all if r.issue_date and start_str <= r.issue_date.strftime('%Y-%m-%d') <= end_str and r.issue_date.date() <= today_date)
         weekly_trend.append({"name": target_date.strftime('%b %d'), "val": count})
 
     monthly_trend = []
@@ -5472,7 +5722,7 @@ def get_global_stats(db: Session = Depends(get_db), current_user: User = Depends
             target_month += 12
             target_year -= 1
         month_name = calendar.month_abbr[target_month]
-        count = sum(1 for r in deduped_all if r.issue_date and r.issue_date.year == target_year and r.issue_date.month == target_month)
+        count = sum(1 for r in deduped_all if r.issue_date and r.issue_date.year == target_year and r.issue_date.month == target_month and r.issue_date.date() <= today_date)
         monthly_trend.append({"name": month_name, "val": count})
 
     res = {

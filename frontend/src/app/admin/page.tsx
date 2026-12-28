@@ -363,18 +363,19 @@ export default function AdminConsole() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || "The restore could not be done.");
-      // The restore ran; also approve the ticket (note-only approve is refused
-      // for own tickets, and the choice must not depend on who filed it).
-      const ap = await fetchWithAuth(`${API_URL}/admin/tickets/${t.id}/approve`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ note: "Restored directly by the Admin." }),
-      });
-      if (!ap.ok) {
-        const apd = await ap.json().catch(() => ({}));
-        // Closing the ticket is cleanup, not the restore itself: if it was
-        // already decided (or refuses), the queue simply keeps the old state.
-        console.warn("Ticket not closed after direct restore:", apd.detail);
+      // The backend now closes every pending ticket that covers these records.
+      // Only call approve for a ticket it did not close.
+      const closed = Array.isArray(data.closed_ticket_ids) ? data.closed_ticket_ids : [];
+      if (!closed.includes(t.id)) {
+        const ap = await fetchWithAuth(`${API_URL}/admin/tickets/${t.id}/approve`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ note: "Restored directly by the Admin." }),
+        });
+        if (!ap.ok) {
+          const apd = await ap.json().catch(() => ({}));
+          console.warn("Ticket not closed after direct restore:", apd.detail);
+        }
       }
       showToast(data.message || "Record(s) restored.", "success");
       await refreshTickets();

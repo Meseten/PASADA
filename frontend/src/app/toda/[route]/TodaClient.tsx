@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
 import { History, FileSignature, Edit, Printer, PlusCircle, CheckCircle, XCircle, AlertCircle, ArchiveX, Loader2, Filter, Calendar, FileText, Download, Trash2, CheckSquare, Eye, Shield, RefreshCw, ArrowUpDown, X, CheckCircle2, Edit3, Save, Undo2 } from "lucide-react"
-import { API_URL, fetchWithAuth } from "@/lib/api"
+import { API_URL, fetchWithAuth, getPhtToday, getPhtYear } from "@/lib/api"
 import { readSavePreview } from "@/lib/record-prefs"
 import { saveRecord, savedSummary, stripLocalAddress } from "@/lib/record-transaction"
 import { fetchRecordHistory, fetchRecordRestoreStatus, fileRecordRestore, newestUndoableLogId, revertRecordEdit } from "@/lib/record-actions"
@@ -44,9 +44,11 @@ const statusOfMember = (m: Member, currentYear: number): MemberStatus => {
     return m.status;
   }
   if (!m.operator_name || m.operator_name.trim() === "") return "VACANT";
-  const issueYear = m.issue_date ? new Date(m.issue_date).getFullYear() : 0;
+  const issueStr = m.issue_date ? String(m.issue_date).slice(0, 10) : "";
+  if (issueStr && issueStr > getPhtToday()) return "FLAGGED";
+  const issueYear = m.issue_date ? Number(issueStr.slice(0, 4)) || 0 : 0;
   if (m.is_active === false || issueYear <= currentYear - 2) return "REVOKED";
-  if (issueYear === currentYear - 1) return "FLAGGED";
+  if (issueYear <= currentYear - 1) return "FLAGGED";
   return "ACTIVE";
 };
 
@@ -617,14 +619,16 @@ export default function TodaClient() {
   const executeExport = async () => {
     setIsExporting(true)
     try {
-      const response = await fetchWithAuth(`${API_URL}/export/masterlist/${safeRouteName}?status_filter=${statusFilter}`);
+      const params = new URLSearchParams({ status_filter: statusFilter });
+      if (search.trim()) params.set("search", search.trim());
+      const response = await fetchWithAuth(`${API_URL}/export/masterlist/${safeRouteName}?${params.toString()}`);
       if (response.ok) {
         const blob = await response.blob()
         const url = window.URL.createObjectURL(blob)
         const a = document.createElement('a')
         a.style.display = 'none'
         a.href = url
-        const filename = `${safeRouteName} ${new Date().getFullYear()} - ${statusFilter.toUpperCase()}.xlsx`;
+        const filename = `${safeRouteName} ${getPhtYear()} - ${statusFilter.toUpperCase()}.xlsx`;
         a.download = filename;
         document.body.appendChild(a)
         a.click()
@@ -649,7 +653,7 @@ export default function TodaClient() {
   }
 
   const handleExportMasterlist = () => {
-    const filename = `${safeRouteName} ${new Date().getFullYear()} - ${statusFilter.toUpperCase()}.xlsx`;
+    const filename = `${safeRouteName} ${getPhtYear()} - ${statusFilter.toUpperCase()}.xlsx`;
     executeDownloadWithGuard(filename, executeExport);
   };
 
@@ -873,8 +877,7 @@ export default function TodaClient() {
       return
     }
     
-    const now = new Date()
-    const todayString = getLocalDateString(now);
+    const todayString = getPhtToday();
     
     const filteredTargetRecords = targetRecords.filter(record => {
       if (!record.issue_date) return false
@@ -1106,7 +1109,7 @@ export default function TodaClient() {
     }
   };
 
-  const currentYear = new Date().getFullYear()
+  const currentYear = getPhtYear()
 
   // useMemo: with thousands of records, the filter and sort must not rerun on
   // unrelated state changes like opening a dialog or toggling a checkbox.
@@ -1605,7 +1608,7 @@ export default function TodaClient() {
                 <div className="space-y-2">
                     <Label className="font-semibold flex justify-between items-center">
                       <span>Issue Date <span className="text-blue-500 font-normal italic text-[10px] ml-1">Optional Override</span></span>
-                      <button type="button" onClick={() => { const d = new Date(); setFormData({...formData, issue_date: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')}) }} className="text-[10px] bg-blue-100 text-blue-700 px-2 py-0.5 rounded border border-blue-200 hover:bg-blue-200 transition-colors font-bold shadow-sm cursor-pointer whitespace-nowrap">Set Today</button>
+                      <button type="button" onClick={() => setFormData({...formData, issue_date: getPhtToday()})} className="text-[10px] bg-blue-100 text-blue-700 px-2 py-0.5 rounded border border-blue-200 hover:bg-blue-200 transition-colors font-bold shadow-sm cursor-pointer whitespace-nowrap">Set Today</button>
                     </Label>
                     <Input type="date" name="issue_date" value={formData.issue_date} onChange={handleInputChange} className="h-11 bg-background text-foreground" />
                 </div>
