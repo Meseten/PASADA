@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text as _sql_text
 from sqlalchemy.orm import sessionmaker
 from passlib.context import CryptContext
+from concurrent.futures import ThreadPoolExecutor
 
 from main import app, get_db
 from database import Base, User, FranchiseRecord, AuditLog, get_pht_now
@@ -940,3 +941,24 @@ def test_recovery_lockout_persists_across_restart():
     db.close()
     with main_module._recovery_lock:
         main_module._recovery_attempts.clear()
+
+
+def test_concurrent_auto_sbn_creates_all_succeed():
+    admin = {"Authorization": f"Bearer {get_auth_token()}"}
+    route = "CONCURRENTTODA"
+
+    def make(i):
+        return client.post("/franchise/", headers=admin, json={
+            "operator_name": f"CONCURRENT OP {i}", "route": route,
+            "address": f"CONCURRENT ADDRESS {i}", "motor_no": f"CMC-{i}",
+            "chassis_no": f"CHC-{i}", "make": "HONDA", "plate_no": f"PLTC-{i}",
+        })
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(make, range(12)))
+    failed = [(r.status_code, r.text[:160]) for r in results if r.status_code != 200]
+    assert not failed, failed
+    sbns = [r.json()["sbn_no"] for r in results]
+    assert len(set(sbns)) == len(sbns), sbns
+    rows = client.get(f"/franchise/route/{route}", headers=admin).json()
+    assert len(rows) == 12

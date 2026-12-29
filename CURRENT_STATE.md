@@ -1,15 +1,15 @@
-# Current state (December 28, 2026)
+# Current state (December 29, 2026)
 
 The numbers below come from the tree at this commit. Commands are named so the
 values can be re-measured.
 
 | Item | Value | How measured |
 |---|---|---|
-| Application version | 0.82.29 | `frontend/src-tauri/tauri.conf.json` |
-| Backend tests | 267 collected, 261 test functions, 25 files | `venv/bin/python -m pytest --collect-only -q` |
-| Backend production code | 9,714 lines across 8 modules (`main.py` 6,309 lines) | `wc -l` on the production modules |
-| Browser tests | 15 chromium tests in 4 spec files, all passed on December 28, 2026 | `npx playwright test --project=chromium` |
-| Security check | 52 live checks against an isolated backend, all passed on December 20, 2026 | `PASADA_PENTEST_BASE=http://127.0.0.1:43999 venv/bin/python tests/live_security_pentest.py` |
+| Application version | 0.82.30 | `frontend/src-tauri/tauri.conf.json` |
+| Backend tests | 268 collected, 262 test functions, 25 files | `venv/bin/python -m pytest --collect-only -q` |
+| Backend production code | 9,725 lines across 8 modules (`main.py` 6,320 lines) | `wc -l` on the production modules |
+| Browser tests | 15 chromium tests in 4 spec files, all passed on December 28, 2026; WebKit passed in the v0.82.30 release job | `npx playwright test --project=chromium` |
+| Security check | 52 live checks against an isolated backend, all passed on December 29, 2026 | `PASADA_PENTEST_BASE=http://127.0.0.1:43999 venv/bin/python tests/live_security_pentest.py` |
 | Frontend tests | 57, in 13 files | `npx vitest run` |
 | Doc counts | checked by script | `node frontend/scripts/check-doc-counts.mjs` |
 | Frontend typecheck | clean | `npx tsc --noEmit` |
@@ -23,6 +23,9 @@ values can be re-measured.
 - **Deleted records** wait in Admin Console > Administrative > Deleted records.
   Restore one row, or Restore all with a typed reason. The Inactive page holds
   only archived operators.
+- **Duplicate records** are reviewed in Admin Console > Administrative >
+  Duplicate records. Preview shows what would be retired; Remove duplicates
+  asks for confirmation first.
 - **Inactive page filters**: Sort, TODA Route, Status. Export Excel follows all
   three plus the search term. Status badges on a TODA page come from the
   server's `status` field, so the page and the export use one rule.

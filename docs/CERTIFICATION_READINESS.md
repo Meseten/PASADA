@@ -1,7 +1,7 @@
 # PASADA Certification Readiness
 
-**Date:** December 28, 2026
-**Version:** 0.82.29 published; the next push to `main` releases 0.82.30. Evidence
+**Date:** December 29, 2026
+**Version:** 0.82.30 published; the next push to `main` releases 0.82.31. Evidence
 quoted below was collected on the 0.82.16 tree on December 8, 2026, unless a row
 names a later date.
 **Status:** not certified. This document records what is ready for an audit and
@@ -39,7 +39,7 @@ What can be said truthfully today:
 | Area | Evidence | Current state |
 | :--- | :--- | :--- |
 | Requirements and behavior | `AUDIT.md`, `CURRENT_STATE.md`, `docs/TESTING_AUDIT.md`, `docs/ISO25010_COMPLIANCE.md` | Available |
-| Functional tests | Backend pytest suite, 267 collected tests | 267 passed on December 28, 2026 with the release limits |
+| Functional tests | Backend pytest suite, 268 collected tests | 268 passed on December 29, 2026 with the release limits |
 | Frontend tests | Vitest, 57 tests in 13 files | 57 passed |
 | Browser flows | Playwright chromium, 15 tests | 15 passed on December 28, 2026 |
 | Security test | `docs/SECURITY_PENTEST.md`, `backend/tests/live_security_pentest.py` | 52 of 52 checks passed, including encrypted sync payload and loopback-only API |
@@ -48,7 +48,7 @@ What can be said truthfully today:
 | Migration | `backend/tests/test_migration.py` | Covered by the backend suite |
 | Packaging | Tauri release build and AppImage boot | Linux 0.82.18 AppImage built on December 11, 2026 after a sidecar rebuild (`sha256 f88b4993...`); embedded `pasada-backend` hash matches `frontend/src-tauri/backend/` (`fbb8e14c...`) and the booted app answered `/health` with `{"status":"online"}` |
 | Windows acceptance | `docs/WINDOWS_UAT.md` | Prepared, not executed |
-| Version control | Four version fields agree at 0.82.29 | Checked by `npm run check:versions` |
+| Version control | Four version fields agree at 0.82.30 | Checked by `npm run check:versions` |
 | Static analysis | ESLint and TypeScript | Exit 0 with no suppressions |
 
 The timing tests are a real observation, not a hidden pass:
@@ -57,7 +57,7 @@ The timing tests are a real observation, not a hidden pass:
   `test_concurrent_write_throughput` measured 0.464 to 0.470 seconds per write on
   this desktop under load, and `test_global_stats_at_50k_scale` measured 20.25
   seconds cold once against a 15 second budget.
-- On December 28, 2026 the full suite passed 267 of 267 with the release limits
+- On December 29, 2026 the full suite passed 268 of 268 with the release limits
   the CI job uses (1000 ms write, 2000 ms stats).
 
 The assertions were not weakened. An auditor should see the strict-budget miss
@@ -118,6 +118,6 @@ functional failure of the registry.
 
 Until steps 1 to 7 are complete, the truthful status is:
 
-> PASADA 0.82.29 is an internally hardened release with a completed local
+> PASADA 0.82.30 is an internally hardened release with a completed local
 > security verification. It is not certified, and no Windows deployment pass
 > is claimed.

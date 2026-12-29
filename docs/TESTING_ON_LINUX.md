@@ -85,7 +85,7 @@ December 8, 2026; the current values and the executed results are listed in
 `CURRENT_STATE.md` and `docs/TESTING_AUDIT.md`.
 
 ```bash
-# Backend: 267 collected tests across 25 files (endpoints, PIN pairing, sync
+# Backend: 268 collected tests across 25 files (endpoints, PIN pairing, sync
 # security, business logic, uploads, performance incl. 50k scale, backup
 # restore, protocol version, migration, restore flow). The two performance
 # tests are timing budgets: on a loaded machine they can miss (measured 0.454s
@@ -106,8 +106,8 @@ npx vitest run
 npx tsc --noEmit
 ```
 
-The main backend test files and what they pin. The suite has 25 files, 261 test functions and
-267 collected items; the table shows the ones that cover the risky paths. SBN below means the
+The main backend test files and what they pin. The suite has 25 files, 262 test functions and
+268 collected items; the table shows the ones that cover the risky paths. SBN below means the
 Sangguniang Bayan Number, the franchise number assigned to one tricycle slot:
 
 | File | Pins |

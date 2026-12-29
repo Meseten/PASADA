@@ -10,11 +10,11 @@ is in `CURRENT_STATE.md`.
 
 | Item | Value |
 |---|---|
-| Application version | 0.82.29 |
+| Application version | 0.82.30 |
 | HTTP endpoints | 89 (41 GET, 35 POST, 10 PUT, 3 DELETE) |
-| Backend tests | 261 test functions (267 collected), in 25 files |
+| Backend tests | 262 test functions (268 collected), in 25 files |
 | Frontend tests | 57, in 13 files |
-| `main.py` | 6,309 lines |
+| `main.py` | 6,320 lines |
 
 The endpoint figure was reported as 82 in an earlier draft of this review, then as 81.
 The 82 came from a grep that also matched the `@app.middleware("http")` decorator; the
@@ -188,7 +188,7 @@ Live verification of this pass: scratch stack on 43889 signed in as the test acc
 2. **Discovery signatures authenticate, but the broadcast stays readable:** an eavesdropper still sees *that* a PASADA cluster exists and which IP is talking (the IP is in the signed payload). Replayed broadcasts are refused (nonce cache), and they learn nothing they could use to join or pull: the HMAC key never leaves each machine. Encrypting discovery end-to-end would add a key-distribution step with no office benefit, so it is deliberately not done.
 3. **JWT secret in a file beside the app:** appropriate for a per-machine desktop install; rotation happens by deleting the file (a new one is generated). Not a server secret store, by design.
 4. **Login lockout persists across backend restarts.** The RAM counter is backed by the SQLite `login_lockouts` mirror, so restarting the backend does not clear an active lock. The audit trail records blocked attempts.
-5. **`settings/page.tsx` and `tauri.conf.json` version must be bumped in lockstep** (see RELEASE.md). The Settings card is the runtime reminder. (Snapshot note: the version at the time of this pass was `0.82.0`; the latest published release is `0.82.29`.)
+5. **`settings/page.tsx` and `tauri.conf.json` version must be bumped in lockstep** (see RELEASE.md). The Settings card is the runtime reminder. (Snapshot note: the version at the time of this pass was `0.82.0`; the latest published release is `0.82.30`.)
 ## 9. Delivery Gate (antislop) results
 
 All hard-gate items pass:
@@ -373,7 +373,7 @@ The download happens while the app is still serving requests, so an office compu
 
 - Windows install, update replacement, Word PDF rendering, firewall prompts, and Authenticode signing cannot be run on this Linux machine. The release workflow runs a non-blocking Windows install smoke, and the installer must also be installed and started on a real Windows PC before rollout. The full acceptance script is `docs/WINDOWS_UAT.md`; it is prepared but not executed, so no Windows pass is claimed.
 - The API still binds `0.0.0.0` by default so LAN sync works. Middleware now answers only `/api/sync/pull` to a non-loopback caller; every other route, including auth, admin, diagnostics, downloads, and `/health`, is loopback-only. Sync pulls require the HMAC cluster signature and return an AES-256-GCM envelope bound to the request nonce. `PASADA_API_HOST=127.0.0.1` is the standalone override.
-- The latest published release is 0.82.29. The `v0.82.24` release carries the 0.82.23 fixes, `v0.82.25` carries the release docs review, `v0.82.26` carries the Quick PIN and Balsahan address fixes, `v0.82.27` carries the history repair, import expansion, salted PIN storage, WebKit gate, and AppStream metadata. The `v0.82.28` tag did not publish. `v0.82.29` carries the AppStream file name fix, AppStream validation, and LAN sync shutdown cleanup. The next push to `main` releases `0.82.30`, which carries the 37 confirmed audit fixes: one status rule on every screen, yearly counts in Philippine time, route-aware SBN matching in import, restore and sync, support data in the sync payload, backup retention only after a written backup, the Admin gate on settings, and limits on recovery attempts. Releases are automatic through `.github/workflows/release.yml`; every release takes its notes from `CHANGELOG.md`.
+- The latest published release is 0.82.30. The `v0.82.24` release carries the 0.82.23 fixes, `v0.82.25` carries the release docs review, `v0.82.26` carries the Quick PIN and Balsahan address fixes, `v0.82.27` carries the history repair, import expansion, salted PIN storage, WebKit gate, and AppStream metadata. The `v0.82.28` tag did not publish. `v0.82.29` carries the AppStream file name fix, AppStream validation, and LAN sync shutdown cleanup. `v0.82.30` carries the 37 confirmed audit fixes, the follow-up regression tests, the Duplicate records panel, the sync payload caps, and the doc count check: one status rule on every screen, yearly counts in Philippine time, route-aware SBN matching in import, restore and sync, support data in the sync payload, backup retention only after a written backup, the Admin gate on settings, and limits on recovery attempts. The next push to `main` releases `0.82.31`, which serializes auto-numbered creates so simultaneous saves no longer collide on the same SBN. Releases are automatic through `.github/workflows/release.yml`; every release takes its notes from `CHANGELOG.md`.
 - The local AppImage is signed with a throwaway development key and has no published `.sig` or updater tarball. Office machines must receive a release built with the office signing key.
 - The write-throughput budget misses on this loaded host. The product remains within the documented functional behaviour; the budget needs a quiet machine or a deliberate threshold review, not a skipped assertion.
 
@@ -400,7 +400,7 @@ A live penetration test ran against an isolated loopback instance, not the offic
 
 The final harness passes 52 of 52 checks. Every high finding in the table is fixed. No critical finding was confirmed. The project is not ISO/IEC 25010 certified and does not claim to be. `docs/CERTIFICATION_READINESS.md` lists the external evidence still required: Windows UAT, independent penetration testing, Authenticode signing, a customer-signed requirements baseline, and an accredited certification audit.
 
-The backend suite now contains 267 collected tests in 25 files. The December 12, 2026 run passed 257 of 257 with the longer wall-clock limits for slower machines (1000 ms write, 2000 ms stats). On December 20, 2026 the suite passed 260 of 260, including the uploaded-template, Balsahan history-repair, and import-address tests. On December 28, 2026 the suite passed 267 of 267 after seven new tests covered the Settings Admin gate, recovery lockout persistence, full-restore missing-row removal, renamed-account sync, support-data merge, and backup retention. The local limits stay strict at 300 ms and 500 ms. The crash log cap is pinned by `test_crash_log.py`.
+The backend suite now contains 268 collected tests in 25 files. The December 12, 2026 run passed 257 of 257 with the longer wall-clock limits for slower machines (1000 ms write, 2000 ms stats). On December 20, 2026 the suite passed 260 of 260, including the uploaded-template, Balsahan history-repair, and import-address tests. On December 28, 2026 the suite passed 267 of 267 after seven new tests covered the Settings Admin gate, recovery lockout persistence, full-restore missing-row removal, renamed-account sync, support-data merge, and backup retention. On December 29, 2026 the suite passed 268 of 268 after a concurrent auto-SBN create test was added. The local limits stay strict at 300 ms and 500 ms. The crash log cap is pinned by `test_crash_log.py`.
 
 Known limitation, not fixed by design: deleted records stay in the `franchise_records` table with `is_deleted` set, and no retention rule purges them. They are hidden from every list and export, but the table grows with every delete. A purge needs an office policy decision (how long a delete must stay recoverable), so it is left to that decision rather than guessed. The 404 on an export with no matching row is also deliberate: the Export button is disabled at zero rows, and the message names the filters to change. An empty workbook would look like a successful report of zero operators.
 

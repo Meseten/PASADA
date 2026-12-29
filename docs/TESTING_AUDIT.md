@@ -2,9 +2,9 @@
 
 *Note: the GitHub Actions release workflow was restored on December 20, 2026,
 now with release notes taken from `CHANGELOG.md`; see `RELEASE.md`. Rows below
-that name `release.yml` are kept as historical records. Current suite: 267
-collected tests, 261 test functions, in 25 files; the December 28, 2026 run
-passed 267 of 267.*
+that name `release.yml` are kept as historical records. Current suite: 268
+collected tests, 262 test functions, in 25 files; the December 29, 2026 run
+passed 268 of 268.*
 
 **Date executed:** November 21, 2026
 **Environment:** Linux development machine; backend Python 3.12 in `pasada/backend/venv`,
@@ -103,20 +103,20 @@ The WebKit run cannot execute on this Ubuntu host because its Playwright WebKit
 build cannot open a page. The release workflow runs it on the GitHub runner with
 browser dependencies installed, and a failure now blocks the release.
 
-### 1E. December 28, 2026 re-run (current)
+### 1E. December 28 to 29, 2026 re-run (current)
 
 Executed on the same Linux machine after the confirmed audit fixes, with the
 isolated `PASADA_DATA_DIR` that `tests/conftest.py` sets.
 
 | Command | Result |
 |---|---|
-| `PASADA_PERF_WRITE_LIMIT_MS=1000 PASADA_PERF_STATS_LIMIT_MS=2000 venv/bin/python -m pytest -q` | **267 passed** of 267, exit 0 |
+| `PASADA_PERF_WRITE_LIMIT_MS=1000 PASADA_PERF_STATS_LIMIT_MS=2000 venv/bin/python -m pytest -q` | **268 passed** of 268, exit 0 |
 | `npx eslint src` | exit 0 |
 | `npx tsc --noEmit` | exit 0 |
 | `npx vitest run` | **57 passed** in 13 files, exit 0 |
 | `npm run build` | exit 0 |
 | `npx playwright test --project=chromium` | **15 passed**, exit 0 |
-| `node frontend/scripts/check-versions.mjs` | exit 0, four fields at 0.82.29 |
+| `node frontend/scripts/check-versions.mjs` | exit 0, four fields at 0.82.30 |
 | `node frontend/scripts/cut-changelog.mjs --check` | exit 0, `Unreleased` has notes |
 | `node frontend/scripts/check-doc-counts.mjs` | exit 0, CURRENT_STATE.md matches the tree |
 | `venv/bin/python tests/live_security_pentest.py` | **52/52 passed** against a throwaway loopback instance |
@@ -129,26 +129,57 @@ support-data sync (settings, route facts, tickets, audit rows), backup
 retention removing only old archives, and a refused nightly backup leaving old
 archives in place. Admin Console > Administrative also gained the Duplicate
 records panel backed by `GET /admin/duplicates` and `POST /admin/dedupe`.
-That panel was typechecked, linted and built; it was not clicked through on
-screen on this host.
 
-Stress check on the same day: an isolated backend on a throwaway data folder
-answered 300 concurrent creates and 300 concurrent reads from 12 worker
-threads with 0 errors. Create latency was p50 477 ms, p95 837 ms; read latency
-was p50 321 ms, p95 532 ms. The 300 created rows were all present at the end.
-When 12 workers created records without an explicit SBN, the auto-SBN rule
-rejected colliding suggestions with HTTP 400 (no duplicate rows were written);
-retry or an explicit SBN succeeds.
+December 29, 2026 follow-up checks:
 
-Sync payload measurement on the same day: 1,000 records, 3,000 audit rows and
+- **Duplicate records panel click-through (Chromium, built static export and a
+  scratch backend).** Seeded one live duplicate pair on DUPTODA, signed in
+  through the login form, opened Admin Console > Administrative. The panel
+  showed 1 group and both operator names. Preview removal showed the preview
+  toast and left the group unchanged. Remove duplicates opened the
+  confirmation dialog. Confirming showed the retirement toast, the panel
+  showed 0 groups, the API reported `count: 0`, the panel buttons disabled,
+  and there were no console errors or failed requests.
+- **Auto-SBN concurrency fix.** Auto-numbered creates now take a lock around
+  allocation and insert. A new test sends 12 concurrent creates with no SBN
+  and asserts 12 HTTP 200 responses and 12 unique SBNs. The full suite passed
+  268 of 268. A 12-worker stress run sent 120 auto-SBN creates and 120 reads:
+  all 120 creates returned 200 in 3.1 s total (p95 539 ms), all 120 reads
+  returned 200 (p95 201 ms), and the 120 rows had 120 unique SBNs.
+- **Two-machine upgrade rehearsal on one host.** Two old 0.82.29 backends on
+  separate data folders each created their own admin, clerk, settings, and
+  records. Both data folders were then upgraded in place to the current
+  backend. Both admins and clerks signed in, record counts matched, saved
+  committee chair values came back from `GET /settings`, new records were
+  created, `GET /admin/duplicates` returned 0, and `PRAGMA integrity_check`
+  returned `ok`. This is a local simulation, not two physical PCs.
+- **Post-deploy data check on a copy of the local app data.** Copied the
+  local `~/.local/share/PASADA` database, WAL, SHM, and backups to `/tmp`
+  (the original was not modified). Before boot: integrity `ok`, 6,136 live
+  records, 2 users (1 Admin), 166 audit rows, 19 routes, 0 duplicate groups,
+  and the newest backup (December 12, 2026) also held 6,136 records and 2
+  users. The current backend booted on the copy and answered `/health`, with
+  no boot errors and unchanged counts after boot. This is the local data
+  copy, not the office PC deployment.
+- **Windows Authenticode status.** The v0.82.30 `release-windows` job ran with
+  `HAS_WINDOWS_CERT: false`. GitHub secrets contain only the two updater
+  signing keys, so the published Windows installer carries the updater
+  signature but no office Authenticode certificate. The certificate secrets
+  `WINDOWS_CERTIFICATE_PFX_BASE64` and `WINDOWS_CERTIFICATE_PASSWORD` are not
+  configured.
+- **Local WebKit.** The probe still fails on this host. Without a display,
+  `browserContext.newPage` fails after the browser starts. Under `xvfb-run`
+  the browser and context start, then `newPage` hangs until timeout. Tried
+  `WEBKIT_DISABLE_COMPOSITING_MODE=1`, `WEBKIT_DISABLE_DMABUF_RENDERER=1`,
+  `LIBGL_ALWAYS_SOFTWARE=1`, `GALLIUM_DRIVER=llvmpipe`,
+  `MESA_LOADER_DRIVER_OVERRIDE=llvmpipe`, `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1`,
+  and `dbus-run-session`. No shared libraries are missing. CI WebKit passed
+  in the v0.82.30 release job (`Office flows in WebKit: success`).
+
+Sync payload measurement on December 28: 1,000 records, 3,000 audit rows and
 both Word templates produced a 1,539,751-byte pull (capped at 2,000 audit
 rows). A later pull with the watermark past the templates and audit rows was
 172 bytes, because unchanged templates are no longer sent.
-
-The Playwright WebKit project did not run on this host. The WebKit browser
-closes before it opens a page here. Under `xvfb-run` it starts but the first
-flow hangs in its setup hook until the 60-second timeout. The WebKit gate
-remains the GitHub runner's job, as recorded in section 1D.
 
 ---
 
@@ -230,9 +261,9 @@ clicks when it appeared late. Both are test-harness corrections, not product cha
 
 ---
 
-## 2. Backend inventory (25 files; 267 collected tests, 261 test functions)
+## 2. Backend inventory (25 files; 268 collected tests, 262 test functions)
 
-The current tree has 25 files and 261 test functions (267 collected). In
+The current tree has 25 files and 262 test functions (268 collected). In
 December the new file was `test_inactive_export.py` (6 tests). The table
 below still names the files that existed at the November baseline.
 
@@ -346,7 +377,7 @@ exit 0. Nothing was suppressed and no rule was disabled:
 ```bash
 cd pasada/backend
 source venv/bin/activate
-PASADA_DATA_DIR=/tmp/pasada_test pytest -q            # 267 tests, ~9 minutes
+PASADA_DATA_DIR=/tmp/pasada_test pytest -q            # 268 tests, ~9 minutes
 
 cd ../frontend
 export PATH="$HOME/.nvm/versions/node/v22.23.4/bin:$PATH"

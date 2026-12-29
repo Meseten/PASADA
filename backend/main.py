@@ -3567,16 +3567,27 @@ def admin_audit_overview(current_user: User = Depends(get_current_user), db: Ses
 def create_operator_api(record: FranchiseCreate, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return create_franchise(record, current_user, db)
 
+# Two clerks saving auto-numbered records at the same moment used to compute
+# the same next SBN. The second insert then failed with a duplicate 400.
+# Only the auto-numbered path takes this lock; explicit SBNs stay parallel.
+_auto_sbn_create_lock = threading.Lock()
+
 @app.post("/franchise/")
 def create_franchise(record: FranchiseCreate, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     require_record_writer(current_user)
     record.route = alias_route(record.route)
     record.address = expand_address_abbreviations(record.address)
+    auto_sbn = not record.sbn_no or str(record.sbn_no).strip() == ""
+    if auto_sbn:
+        with _auto_sbn_create_lock:
+            return _create_franchise_row(record, current_user, db, auto_sbn=True)
+    return _create_franchise_row(record, current_user, db, auto_sbn=False)
 
+def _create_franchise_row(record: FranchiseCreate, current_user: User, db: Session, auto_sbn: bool):
     full_name = get_full_name(current_user)
     current_time = get_pht_now()
     
-    if not record.sbn_no or str(record.sbn_no).strip() == "":
+    if auto_sbn:
         raw_next = generate_next_sbn(db, record.route)
     else:
         raw_next = record.sbn_no

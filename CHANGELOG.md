@@ -18,6 +18,10 @@ notes to `## v<version>` for the GitHub Release and leaves a fresh empty
 
 ### Fixed
 
+- Creating several records at the same moment without an explicit SBN no
+  longer fails with a duplicate SBN error. Auto-numbered creates now take the
+  next free number in turn.
+
 ## v0.82.30
 
 ### New
