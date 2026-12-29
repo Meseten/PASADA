@@ -6,7 +6,7 @@ dependencies, tests, docs, and the Linux run experience.
 **Figures refreshed:** November 21, 2026. Route, test, line, and version counts were
 updated to the values in `CURRENT_STATE.md`. The findings, their reasoning, and the
 audit date are unchanged. **Superseded for current counts and release status by
-`../AUDIT.md` section 15 and `CURRENT_STATE.md` (0.82.16, December 8, 2026); the
+`../AUDIT.md` section 15 and `CURRENT_STATE.md` (0.82.31, December 29, 2026); the
 0.82.14 and 233-test figures below are the historical snapshot.**
 
 **Method:** every claim below was verified against the running code on the audit date —

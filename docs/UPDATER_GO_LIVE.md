@@ -1,10 +1,10 @@
 # PASADA UPDATER — GO-LIVE AND OPERATIONS RUNBOOK
 
-*Re-verified December 6, 2026: the repository is **public** (`https://github.com/Meseten/PASADA`
+*Re-verified December 29, 2026: the repository is **public** (`https://github.com/Meseten/PASADA`
 answers 200), and the updater manifest is reachable at
-`https://github.com/Meseten/PASADA/releases/latest/download/latest.json`
-(302 to the asset, then 200). The newest published release when this was re-verified was **v0.82.16** and
-its manifest carried **only** `windows-x86_64`. Check
+`https://github.com/Meseten/PASADA/releases/latest/download/latest.json`.
+The newest published release at that check was **v0.82.31**, and its manifest
+carried both `linux-x86_64` and `windows-x86_64`. Check
 `https://github.com/Meseten/PASADA/releases/latest` for the current one before
 a go-live.*
 
@@ -49,25 +49,24 @@ still has to happen before a Linux office machine can update itself.
   anything is built and again after stamping. `npm run` has `check:versions`
   for local runs.
 
-## The one remaining gap: no Linux package in the newest release
+## Old gap: no Linux package in v0.82.16
 
 The v0.82.16 release was published by the previous workflow, which built
-Windows only. Its `latest.json` therefore has a single `platforms` key:
+Windows only. Its `latest.json` therefore had a single `platforms` key:
 
 ```json
 { "platforms": { "windows-x86_64": { "signature": "...", "url": ".../PASADA_0.82.16_x64-setup.exe" } } }
 ```
 
-Consequences, both correct behaviour rather than bugs:
+Windows installs at 0.82.14 or older found 0.82.16 and updated normally. Linux
+installs at 0.82.14 loaded the manifest, found no `linux-x86_64` entry, and
+the card said a package had not been published for that operating system.
+Nothing was downloaded or changed.
 
-- **Windows installs** at 0.82.14 or older find 0.82.16 and update normally.
-- **Linux installs** at 0.82.14 load the manifest, find no `linux-x86_64`
-  entry, and the card says a package has not been published for this operating
-  system. Nothing is downloaded or changed.
-
-The release workflow closes this, because the publish job runs
+The current release workflow closes this gap. The publish job runs
 `build-latest-json.mjs` with `--require windows-x86_64 --require linux-x86_64`
-and refuses to write a manifest without both platform entries.
+and refuses to write a manifest without both platform entries. The v0.82.31
+manifest checked on December 29, 2026 carried both platform keys.
 
 ## The flip that already happened
 
@@ -80,7 +79,7 @@ code change was needed for it.
 
 Run this once per operating system you actually deploy.
 
-1. Install the **previous** version on a test machine (0.82.14 is ideal today).
+1. Install the **previous** version on a test machine (0.82.30 or 0.82.31 is ideal today).
 2. Settings ▸ App Updates ▸ **Check for Updates**. Expected within about ten
    seconds: a blue "New version found" badge naming the newest tag, not the
    network-blame message.

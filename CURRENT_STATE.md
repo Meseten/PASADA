@@ -50,3 +50,6 @@ values can be re-measured.
 - A Windows install, a Windows update replacement, and Word PDF rendering.
   The Linux AppImage was built and booted headless on December 11, 2026 and
   answered `/health`, but no office Windows PC has run this build.
+- A Windows Authenticode-signed installer. The office certificate secrets are
+  not set yet. Exact certificate export and secret commands are in
+  `RELEASE.md`. The workflow verifies both installer signatures once set.

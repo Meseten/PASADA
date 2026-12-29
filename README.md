@@ -55,7 +55,7 @@ PASADA uses a sidecar pattern: the interface is a Tauri 2 desktop app (Next.js f
 | **Inactive Operators** | Archive of operators not renewed for 2+ years plus vacant slots, still printable, with sort, route and status filters, search, and an Excel export that follows the filters |
 | **Activity History** | Application-level audit trail of every change: who, what, when, on which route |
 | **My Requests** (`/requests`) | Your own approval requests and their decisions. A Clerk sees only their own filings. An Admin does not get this link and works the whole queue in the Admin Console |
-| **Admin Console** (`/admin`) | Approvals, diagnostics, office accounts, template replacement, and the deleted-records list with Restore and Restore all. A template upload is refused, with the previous file untouched, when its required placeholders are missing |
+| **Admin Console** (`/admin`) | Approvals, diagnostics, office accounts, template replacement, the deleted-records list with Restore and Restore all, and the Duplicate records panel with preview and confirmed removal. A template upload is refused, with the previous file untouched, when its required placeholders are missing |
 | **Settings** | Signatory name, saving behavior, PIN, recovery questions, backups, updates, connections |
 
 ## Records and statuses

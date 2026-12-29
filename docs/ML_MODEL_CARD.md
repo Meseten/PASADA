@@ -1,7 +1,7 @@
 # PASADA Route Fullness Model Card
 
 **Model:** KMeans clustering on one engineered feature, route fullness score
-**Version:** ships with PASADA 0.82.16
+**Version:** ships with PASADA 0.82.31
 **Owner:** PASADA project team, Naic LGU deployment
 **Date:** December 8, 2026
 
