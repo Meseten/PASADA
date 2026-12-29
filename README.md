@@ -266,9 +266,9 @@ A scratch database auto-migrates on first boot; the first account created on it 
 
 ## Packaging and deployment readiness
 
-**Status: hardening release 0.82.30 published, pending the Windows acceptance run and a signed package built with the office key.** The published release is 0.82.30 (documentation reviewed December 29, 2026); counts and versions are kept in `AUDIT.md` in the repository root and `CURRENT_STATE.md` in this folder.
+**Status: hardening release 0.82.31 published, pending the Windows acceptance run and a signed package built with the office key.** The published release is 0.82.31 (documentation reviewed December 29, 2026); counts and versions are kept in `AUDIT.md` in the repository root and `CURRENT_STATE.md` in this folder.
 
-**Version note.** The latest published release is 0.82.30. The next push to `main` releases 0.82.31, which carries the auto-SBN concurrency fix listed in `CHANGELOG.md`. Releases are automatic: a push to `main` bumps the patch version, cuts the release notes from `CHANGELOG.md`, and publishes the GitHub Release.
+**Version note.** The latest published release is 0.82.31. The next push to `main` releases 0.82.32, which carries the Windows Authenticode setup steps in `RELEASE.md` and the release-job signature checks listed in `CHANGELOG.md`. Releases are automatic: a push to `main` bumps the patch version, cuts the release notes from `CHANGELOG.md`, and publishes the GitHub Release.
 
 Verified working, with evidence in `AUDIT.md`:
 

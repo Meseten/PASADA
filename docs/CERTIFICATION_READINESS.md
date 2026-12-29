@@ -1,7 +1,7 @@
 # PASADA Certification Readiness
 
 **Date:** December 29, 2026
-**Version:** 0.82.30 published; the next push to `main` releases 0.82.31. Evidence
+**Version:** 0.82.31 published; the next push to `main` releases 0.82.32. Evidence
 quoted below was collected on the 0.82.16 tree on December 8, 2026, unless a row
 names a later date.
 **Status:** not certified. This document records what is ready for an audit and
@@ -48,7 +48,7 @@ What can be said truthfully today:
 | Migration | `backend/tests/test_migration.py` | Covered by the backend suite |
 | Packaging | Tauri release build and AppImage boot | Linux 0.82.18 AppImage built on December 11, 2026 after a sidecar rebuild (`sha256 f88b4993...`); embedded `pasada-backend` hash matches `frontend/src-tauri/backend/` (`fbb8e14c...`) and the booted app answered `/health` with `{"status":"online"}` |
 | Windows acceptance | `docs/WINDOWS_UAT.md` | Prepared, not executed |
-| Version control | Four version fields agree at 0.82.30 | Checked by `npm run check:versions` |
+| Version control | Four version fields agree at 0.82.31 | Checked by `npm run check:versions` |
 | Static analysis | ESLint and TypeScript | Exit 0 with no suppressions |
 
 The timing tests are a real observation, not a hidden pass:
@@ -88,7 +88,10 @@ functional failure of the registry.
 2. **No independent security assessment.** The internal test is thorough for
    its scope but was written by the same team.
 3. **Installers are not Authenticode-signed.** SmartScreen will warn. An
-   auditor will ask for a signed release chain.
+   auditor will ask for a signed release chain. The exact certificate export
+   and GitHub secret steps are in `RELEASE.md` (Windows Authenticode signing).
+   The release job verifies the setup EXE and MSI signatures when the two
+   `WINDOWS_CERTIFICATE_*` secrets are set. The secrets are still not set.
 4. **No quality management system records.** Certification bodies expect
    controlled documents, review records, and corrective action logs, not only a
    repository.
@@ -118,6 +121,6 @@ functional failure of the registry.
 
 Until steps 1 to 7 are complete, the truthful status is:
 
-> PASADA 0.82.30 is an internally hardened release with a completed local
+> PASADA 0.82.31 is an internally hardened release with a completed local
 > security verification. It is not certified, and no Windows deployment pass
 > is claimed.

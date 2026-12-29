@@ -258,17 +258,32 @@ jobs:
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           $pfx = Join-Path $env:RUNNER_TEMP 'pasada-signing.pfx'
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_PFX_BASE64))
-          $secure = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
-          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $secure
-          $conf = 'frontend/src-tauri/tauri.conf.json'
-          $j = Get-Content -Raw $conf | ConvertFrom-Json
-          $j.bundle.windows | Add-Member -NotePropertyName certificateThumbprint -NotePropertyValue $cert.Thumbprint -Force
-          $j.bundle.windows | Add-Member -NotePropertyName digestAlgorithm -NotePropertyValue 'sha256' -Force
-          $j.bundle.windows | Add-Member -NotePropertyName timestampUrl -NotePropertyValue 'http://timestamp.digicert.com' -Force
-          $j | ConvertTo-Json -Depth 30 | Set-Content -Path $conf -Encoding utf8
-          Remove-Item $pfx -Force
-          Write-Host "Authenticode certificate imported; Tauri will sign with SHA-256."
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_PFX_BASE64))
+            $secure = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+            $certs = @(Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $secure)
+            # A PFX can include the full chain. Pick the leaf code-signing
+            # certificate that owns the private key, not a CA certificate.
+            $cert = $certs | Where-Object {
+              $_.HasPrivateKey -and ($_.EnhancedKeyUsageList.ObjectId -contains '1.3.6.1.5.5.7.3.3')
+            } | Select-Object -First 1
+            if (-not $cert) {
+              $cert = $certs | Where-Object { $_.HasPrivateKey } | Select-Object -First 1
+            }
+            if (-not $cert) { throw 'The PFX has no certificate with a private key.' }
+            if ($cert.NotAfter -lt (Get-Date)) {
+              throw "The code-signing certificate expired on $($cert.NotAfter.ToString('yyyy-MM-dd'))."
+            }
+            $conf = 'frontend/src-tauri/tauri.conf.json'
+            $j = Get-Content -Raw $conf | ConvertFrom-Json
+            $j.bundle.windows | Add-Member -NotePropertyName certificateThumbprint -NotePropertyValue $cert.Thumbprint -Force
+            $j.bundle.windows | Add-Member -NotePropertyName digestAlgorithm -NotePropertyValue 'sha256' -Force
+            $j.bundle.windows | Add-Member -NotePropertyName timestampUrl -NotePropertyValue 'http://timestamp.digicert.com' -Force
+            $j | ConvertTo-Json -Depth 30 | Set-Content -Path $conf -Encoding utf8
+            Write-Host "Authenticode certificate imported: $($cert.Subject) (expires $($cert.NotAfter.ToString('yyyy-MM-dd'))). Tauri will sign with SHA-256."
+          } finally {
+            if (Test-Path $pfx) { Remove-Item $pfx -Force }
+          }
 
       - name: Build Tauri Frontend (signed)
         shell: bash
@@ -279,6 +294,24 @@ jobs:
           cd frontend
           npm ci
           npm run tauri build -- --verbose
+
+      - name: Verify Windows Authenticode signatures
+        if: env.HAS_WINDOWS_CERT == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installers = @(
+            Get-ChildItem frontend/src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
+            Get-ChildItem frontend/src-tauri/target/release/bundle/msi -Filter '*.msi' | Select-Object -First 1
+          )
+          foreach ($file in $installers) {
+            if (-not $file) { throw 'Expected Windows installer was not produced.' }
+            $sig = Get-AuthenticodeSignature -FilePath $file.FullName
+            if ($sig.Status -ne 'Valid') {
+              throw "Authenticode signature is not valid for $($file.Name): $($sig.Status) $($sig.StatusMessage)"
+            }
+            Write-Host "$($file.Name): Valid Authenticode signature from $($sig.SignerCertificate.Subject)"
+          }
 
       - name: Packaged install smoke
         shell: pwsh

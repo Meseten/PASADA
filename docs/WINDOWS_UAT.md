@@ -3,7 +3,7 @@
 **Target:** Windows 10 22H2 and Windows 11 23H2 or newer, x64, WebView2 installed
 **Build under test:** the signed NSIS installer produced by
 `.github/workflows/release.yml` for the version being deployed (currently
-0.82.30; the next push to `main` releases 0.82.31)
+0.82.31; the next push to `main` releases 0.82.32)
 **Status:** this is the acceptance script, not a record of a completed Windows run.
 The development machine is Linux, so every item below still has to be executed on
 the office hardware and signed off. Items already proven on Linux are marked
@@ -193,7 +193,10 @@ Signature:
 ## 6. Known limitations to state during acceptance
 
 - The installers are not Authenticode-signed yet, so SmartScreen warns. Tauri
-  updater signatures are separate and are verified.
+  updater signatures are separate and are verified. Follow the Windows
+  Authenticode signing steps in `RELEASE.md` to set the office certificate
+  secrets. Then confirm the setup EXE and MSI show a valid signature before
+  the acceptance run.
 - The Linux AppImage is for development and testing, not the office deployment.
 - The local AppImage from this source tree uses a throwaway key and has no
   published updater tarball.

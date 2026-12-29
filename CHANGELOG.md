@@ -16,6 +16,12 @@ notes to `## v<version>` for the GitHub Release and leaves a fresh empty
 
 ### Changed
 
+- Windows installers are signed with the office Authenticode certificate when
+  the `WINDOWS_CERTIFICATE_PFX_BASE64` and `WINDOWS_CERTIFICATE_PASSWORD`
+  secrets are configured. The release job now selects the signing certificate
+  from the PFX, rejects an expired certificate, and fails if the NSIS setup
+  EXE or MSI has no valid signature. Exact setup steps are in `RELEASE.md`.
+
 ### Fixed
 
 ## v0.82.31

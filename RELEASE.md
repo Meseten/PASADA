@@ -1,6 +1,6 @@
 # Releasing PASADA
 
-*Latest published release: 0.82.29 (December 22, 2026). The version record and the
+*Latest published release: 0.82.31 (December 29, 2026). The version record and the
 software counts are listed in `CURRENT_STATE.md` in the repository root.*
 
 **Do not reuse a published version.** The `v0.82.22` release was the old
@@ -10,7 +10,9 @@ carries the Quick PIN and Balsahan address fixes. `v0.82.27` carries the
 history repair, import expansion, and salted PIN storage. `v0.82.28` trial
 release did not publish because the AppStream validation step failed. `v0.82.29`
 carries the AppStream file name fix, AppStream validation, and LAN sync
-shutdown cleanup. The next push to `main` releases `0.82.30`. Check `git tag --list "v<version>"` and
+shutdown cleanup. `v0.82.30` carries the audit follow-ups and `v0.82.31`
+carries the serialized auto-SBN fix. The next push to `main` releases
+`0.82.32`. Check `git tag --list "v<version>"` and
 `gh release view "v<version>"` before you build. If either already exists,
 pick the next version.
 
@@ -167,12 +169,143 @@ layout.
 
 ## 3. Build and sign the Tauri app
 
-Optional Windows Authenticode signing: add repository secrets
-`WINDOWS_CERTIFICATE_PFX_BASE64` (base64 of the `.pfx` file) and
-`WINDOWS_CERTIFICATE_PASSWORD`. When present, the release workflow imports
-the certificate and lets Tauri sign the Windows binaries and installers with
-SHA-256. Without them the build still publishes with the updater signature
-only, and SmartScreen can warn users.
+### Windows Authenticode signing (office certificate)
+
+Windows installers are unsigned until the office code-signing certificate is
+stored in two repository secrets. When both secrets exist, the
+`release-windows` job imports the certificate, lets Tauri sign the Windows
+binaries and installers with SHA-256, and fails the build if the NSIS setup
+EXE or MSI has no valid signature. Without the secrets, the build still
+publishes with the Tauri updater signature only, and SmartScreen can warn
+users.
+
+Use a code-signing certificate with the Code Signing extended key usage and an
+exportable private key in `.pfx` form. A self-signed certificate does not stop
+SmartScreen warnings on other computers. A public OV or EV certificate is the
+office path. Keep the certificate password out of the repository and out of
+this document.
+
+**1. Export the certificate as a PFX.**
+
+On the Windows computer that holds the office certificate, open
+`certmgr.msc`, right-click the code-signing certificate, select
+All Tasks > Export, and include the private key. Set a strong password. Include
+the certificate chain if the export wizard offers it.
+
+Check the certificate before upload:
+
+```powershell
+$cert = Get-Item Cert:\CurrentUser\My\<THUMBPRINT>
+$cert.Subject
+$cert.NotAfter
+$cert.EnhancedKeyUsageList | Where-Object { $_.ObjectId -eq '1.3.6.1.5.5.7.3.3' }
+$cert.HasPrivateKey
+```
+
+The subject must name the office, the expiry date must be in the future, the
+Code Signing line must be present, and `HasPrivateKey` must be `True`.
+
+**2. Encode the PFX as one base64 line.**
+
+Linux:
+
+```bash
+base64 -w0 pasada-codesign.pfx > pasada-codesign.pfx.b64
+wc -c pasada-codesign.pfx.b64
+```
+
+macOS:
+
+```bash
+base64 -i pasada-codesign.pfx -o pasada-codesign.pfx.b64
+```
+
+PowerShell:
+
+```powershell
+[IO.File]::WriteAllBytes(
+  "$PWD\pasada-codesign.pfx.b64",
+  [Text.Encoding]::ASCII.GetBytes(
+    [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\pasada-codesign.pfx"))
+  )
+)
+```
+
+The base64 text must be under GitHub's 48 KB secret limit. Keep no line breaks.
+
+**3. Set the two repository secrets.**
+
+Run these commands from the repository root with `gh` signed in as a repository
+admin. The password command prompts with hidden input. Do not put the password
+on the command line, because it can remain in shell history.
+
+```bash
+gh secret set WINDOWS_CERTIFICATE_PFX_BASE64 < pasada-codesign.pfx.b64
+gh secret set WINDOWS_CERTIFICATE_PASSWORD
+gh secret list
+```
+
+PowerShell:
+
+```powershell
+gh secret set WINDOWS_CERTIFICATE_PFX_BASE64 < .\pasada-codesign.pfx.b64
+gh secret set WINDOWS_CERTIFICATE_PASSWORD
+gh secret list
+```
+
+`gh secret list` must show `WINDOWS_CERTIFICATE_PFX_BASE64` and
+`WINDOWS_CERTIFICATE_PASSWORD`. Values stay hidden. To set them for the remote
+without being in the repository folder, add `--repo Meseten/PASADA`.
+
+**4. Delete the local PFX copies.**
+
+```bash
+shred -u pasada-codesign.pfx pasada-codesign.pfx.b64
+```
+
+```powershell
+Remove-Item .\pasada-codesign.pfx, .\pasada-codesign.pfx.b64 -Force
+```
+
+Do not commit the PFX, its base64 text, or the password. The GitHub secret is
+the only copy the release job needs.
+
+**5. Run the next release.**
+
+A push to `main` starts the release workflow. The `release-windows` job now
+shows `HAS_WINDOWS_CERT: true` and runs `Configure Windows Authenticode signing
+(optional)`. The log prints the certificate subject and expiry. The job then
+fails at `Verify Windows Authenticode signatures` if the setup EXE or MSI has
+no valid signature. The published assets still include the Tauri updater `.sig`
+files. Those are separate from Authenticode.
+
+**6. Verify the published installer.**
+
+Run on a Windows PC after download:
+
+```powershell
+$setup = "$env:USERPROFILE\Downloads\PASADA_<ver>_x64-setup.exe"
+$sig = Get-AuthenticodeSignature $setup
+$sig.Status
+$sig.SignerCertificate.Subject
+$sig.TimeStamperCertificate.Subject
+```
+
+`Status` must be `Valid`. The subject must match the office certificate. The
+timestamp certificate must be present, because it proves the signature still
+works after the certificate expires. Repeat for the `.msi` file.
+
+If the job reports `The PFX has no certificate with a private key`, export the
+PFX again with the private key. If it reports an expired certificate, import a
+new certificate and replace both secrets. To rotate the certificate, repeat
+steps 1 to 4 with the new PFX. To turn signing off, run these commands:
+
+```bash
+gh secret delete WINDOWS_CERTIFICATE_PFX_BASE64
+gh secret delete WINDOWS_CERTIFICATE_PASSWORD
+```
+
+The next release is unsigned again and SmartScreen can warn users.
 
 AppStream metadata for the Linux AppImage lives at
 `frontend/src-tauri/appstream/com.pasada.desktop.appdata.xml`. The Linux job
@@ -386,14 +519,15 @@ ISO/IEC 25010 release view and sign-off block, is `docs/WINDOWS_UAT.md`.
    PASADA rules for Private and Domain, then test sync with another computer. A
    network Windows classifies as Public will still ask before allowing the
    port, which is expected.
-3. **Code signing.** `tauri.conf.json` has no Authenticode configuration, so
-   installers are unsigned and SmartScreen shows "Windows protected your PC".
-   For production, buy an OV or EV certificate (or use Azure Trusted Signing),
-   add the `WINDOWS_CERTIFICATE_PFX_BASE64` and
-   `WINDOWS_CERTIFICATE_PASSWORD` repository secrets. The workflow imports the
-   certificate and sets `bundle.windows.certificateThumbprint`,
-   `digestAlgorithm`, and `timestampUrl` automatically. Signing also stops
-   antivirus products from quarantining the installer.
+3. **Code signing.** Installers are unsigned until the office Authenticode
+   certificate secrets are set, so SmartScreen shows "Windows protected your
+   PC". Follow "Windows Authenticode signing (office certificate)" in section 3:
+   add `WINDOWS_CERTIFICATE_PFX_BASE64` and `WINDOWS_CERTIFICATE_PASSWORD`.
+   The workflow imports the leaf code-signing certificate, sets
+   `bundle.windows.certificateThumbprint`, `digestAlgorithm`, and
+   `timestampUrl`, and then fails the build if either installer signature is
+   not valid. Signing also stops antivirus products from quarantining the
+   installer.
 4. **WebView2.** The default `downloadBootstrapper` needs internet during
    install. If any office PC is offline, switch to `offlineInstaller` and
    accept an installer roughly 150 MB larger.

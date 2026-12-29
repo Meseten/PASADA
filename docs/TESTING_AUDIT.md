@@ -116,7 +116,7 @@ isolated `PASADA_DATA_DIR` that `tests/conftest.py` sets.
 | `npx vitest run` | **57 passed** in 13 files, exit 0 |
 | `npm run build` | exit 0 |
 | `npx playwright test --project=chromium` | **15 passed**, exit 0 |
-| `node frontend/scripts/check-versions.mjs` | exit 0, four fields at 0.82.30 |
+| `node frontend/scripts/check-versions.mjs` | exit 0, four fields at 0.82.31 |
 | `node frontend/scripts/cut-changelog.mjs --check` | exit 0, `Unreleased` has notes |
 | `node frontend/scripts/check-doc-counts.mjs` | exit 0, CURRENT_STATE.md matches the tree |
 | `venv/bin/python tests/live_security_pentest.py` | **52/52 passed** against a throwaway loopback instance |
@@ -161,12 +161,16 @@ December 29, 2026 follow-up checks:
   users. The current backend booted on the copy and answered `/health`, with
   no boot errors and unchanged counts after boot. This is the local data
   copy, not the office PC deployment.
-- **Windows Authenticode status.** The v0.82.30 `release-windows` job ran with
-  `HAS_WINDOWS_CERT: false`. GitHub secrets contain only the two updater
+- **Windows Authenticode status.** The v0.82.31 `release-windows` job also ran
+  with `HAS_WINDOWS_CERT: false`. GitHub secrets contain only the two updater
   signing keys, so the published Windows installer carries the updater
   signature but no office Authenticode certificate. The certificate secrets
   `WINDOWS_CERTIFICATE_PFX_BASE64` and `WINDOWS_CERTIFICATE_PASSWORD` are not
-  configured.
+  configured. The workflow now selects the private-key code-signing cert from
+  a chain PFX, rejects an expired cert, and verifies the NSIS setup EXE and
+  MSI signatures when the secrets exist. The exact setup steps, commands, and
+  Windows verification commands are in `RELEASE.md` (Windows Authenticode
+  signing).
 - **Local WebKit.** The probe still fails on this host. Without a display,
   `browserContext.newPage` fails after the browser starts. Under `xvfb-run`
   the browser and context start, then `newPage` hangs until timeout. Tried
@@ -174,7 +178,7 @@ December 29, 2026 follow-up checks:
   `LIBGL_ALWAYS_SOFTWARE=1`, `GALLIUM_DRIVER=llvmpipe`,
   `MESA_LOADER_DRIVER_OVERRIDE=llvmpipe`, `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1`,
   and `dbus-run-session`. No shared libraries are missing. CI WebKit passed
-  in the v0.82.30 release job (`Office flows in WebKit: success`).
+  in the v0.82.31 release job (`verify: success`).
 
 Sync payload measurement on December 28: 1,000 records, 3,000 audit rows and
 both Word templates produced a 1,539,751-byte pull (capped at 2,000 audit
