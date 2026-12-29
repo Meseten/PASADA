@@ -39,7 +39,7 @@ What can be said truthfully today:
 | Area | Evidence | Current state |
 | :--- | :--- | :--- |
 | Requirements and behavior | `AUDIT.md`, `CURRENT_STATE.md`, `docs/TESTING_AUDIT.md`, `docs/ISO25010_COMPLIANCE.md` | Available |
-| Functional tests | Backend pytest suite, 260 collected tests | 260 passed on December 28, 2026 with the release limits |
+| Functional tests | Backend pytest suite, 267 collected tests | 267 passed on December 28, 2026 with the release limits |
 | Frontend tests | Vitest, 57 tests in 13 files | 57 passed |
 | Browser flows | Playwright chromium, 15 tests | 15 passed on December 28, 2026 |
 | Security test | `docs/SECURITY_PENTEST.md`, `backend/tests/live_security_pentest.py` | 52 of 52 checks passed, including encrypted sync payload and loopback-only API |
@@ -57,7 +57,7 @@ The timing tests are a real observation, not a hidden pass:
   `test_concurrent_write_throughput` measured 0.464 to 0.470 seconds per write on
   this desktop under load, and `test_global_stats_at_50k_scale` measured 20.25
   seconds cold once against a 15 second budget.
-- On December 28, 2026 the full suite passed 260 of 260 with the release limits
+- On December 28, 2026 the full suite passed 267 of 267 with the release limits
   the CI job uses (1000 ms write, 2000 ms stats).
 
 The assertions were not weakened. An auditor should see the strict-budget miss

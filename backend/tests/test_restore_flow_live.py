@@ -217,3 +217,34 @@ def test_admin_direct_restore_and_already_restored_note(client):
     res = client.post(f"/admin/tickets/{tid}/approve", headers=admin, json={"note": ""})
     assert res.status_code == 200, res.text
     assert "already back in the registry" in res.json()["result_note"], res.text
+
+
+def test_full_restore_removes_rows_missing_from_backup(client, monkeypatch, tmp_path):
+    import sqlite3
+    import main
+    admin = _token(client, "ADMIN ONE", "adminone1")
+    _add_record(client, admin, "RST-001")
+    _add_record(client, admin, "RST-002")
+    backup = tmp_path / "backup.db"
+    src = sqlite3.connect(TEST_DB_PATH)
+    dst = sqlite3.connect(str(backup))
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    # After the backup: one record is deleted, one new record is added.
+    recs = client.get("/franchise/route/FLOWTODA", headers=admin).json()
+    row = next(r for r in recs if r["operator_name"] == "OP RST-001")
+    res = client.delete(f"/api/operators/{row['id']}", headers=admin)
+    assert res.status_code == 200, res.text
+    _add_record(client, admin, "RST-003")
+    monkeypatch.setattr(main, "SessionLocal", TestingSessionLocal)
+    with open(backup, "rb") as fh:
+        res = client.post("/restore/database", headers=admin,
+                          files={"file": ("backup.db", fh, "application/octet-stream")})
+    assert res.status_code == 200, res.text
+    assert res.json()["restored_removed"] == 1, res.json()
+    names = [r["operator_name"] for r in client.get("/franchise/route/FLOWTODA", headers=admin).json()]
+    assert "OP RST-001" in names and "OP RST-002" in names
+    assert "OP RST-003" not in names

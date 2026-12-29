@@ -11,7 +11,7 @@ from passlib.context import CryptContext
 import main
 import sync_engine
 from main import app, get_db
-from database import AuditLog, Base, User
+from database import AuditLog, ApprovalTicket, Base, RouteData, SystemSettings, User
 
 TEST_DB_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "test_user_mgmt.db"))
 engine = create_engine(
@@ -1042,3 +1042,73 @@ def test_password_change_revokes_every_old_token(client):
 
     fresh_headers = _token(client, "REVOKE ME", "newpass12345")
     assert client.get("/franchise/route/BATODA", headers=fresh_headers).status_code == 200
+
+
+def test_sync_merge_renamed_account_keeps_row(client):
+    db = TestingSessionLocal()
+    row = User(first_name="RENAME", last_name="TEST", username="RENAME OLD",
+               password_hash=pwd_context.hash("renamepass1"), role="Clerk")
+    db.add(row)
+    db.commit()
+    row_id = row.id
+    db.close()
+    incoming = [{
+        "username": "RENAME NEW", "previous_username": "RENAME OLD",
+        "first_name": "RENAME", "last_name": "TEST", "role": "Clerk",
+        "password_hash": pwd_context.hash("renamepass1"),
+        "is_deactivated": False, "updated_at": _now_iso(),
+    }]
+    db = TestingSessionLocal()
+    sync_engine._merge_incoming_users(db, incoming)
+    db.commit()
+    rows = db.query(User).filter(User.username.in_(["RENAME OLD", "RENAME NEW"])).all()
+    assert len(rows) == 1
+    assert rows[0].id == row_id and rows[0].username == "RENAME NEW"
+    db.query(User).filter(User.id == row_id).delete()
+    db.commit()
+    db.close()
+
+
+def test_sync_merge_applies_support_data(client):
+    db = TestingSessionLocal()
+    old_settings = db.query(SystemSettings).first()
+    saved = (old_settings.committee_chair, old_settings.enable_esignature) if old_settings else None
+    db.query(RouteData).filter(RouteData.route_name == "SUPPORTTODA").delete()
+    db.query(ApprovalTicket).filter(ApprovalTicket.id == "support-ticket-1").delete()
+    db.query(AuditLog).filter(AuditLog.id == "support-audit-1").delete()
+    db.commit()
+    incoming = {
+        "settings": [{"committee_chair": "HON. SYNCED CHAIR", "enable_esignature": True,
+                      "updated_at": "2099-01-01T00:00:00"}],
+        "route_data": [{"route_name": "SUPPORTTODA", "daily_boardings": 321, "population": 5000,
+                        "road_length_km": 4.5, "updated_at": "2099-01-01T00:00:00"}],
+        "tickets": [{"id": "support-ticket-1", "created_at": "2026-12-28T10:00:00",
+                     "created_by": "CLERK A", "ticket_type": "route_delete",
+                     "payload_json": "{}", "reason": "test", "status": "pending"}],
+        "audit_logs": [{"id": "support-audit-1", "clerk_name": "CLERK A", "action": "TEST_ACTION",
+                        "target_id": "0", "target_route": "SUPPORTTODA", "details": "synced",
+                        "timestamp": "2026-12-28T10:00:00"}],
+    }
+    sync_engine._merge_incoming_support_data(db, incoming)
+    db.commit()
+    assert db.query(SystemSettings).first().committee_chair == "HON. SYNCED CHAIR"
+    rd = db.query(RouteData).filter(RouteData.route_name == "SUPPORTTODA").first()
+    assert rd is not None and rd.daily_boardings == 321
+    ticket = db.query(ApprovalTicket).filter(ApprovalTicket.id == "support-ticket-1").first()
+    assert ticket is not None and ticket.status == "pending"
+    sync_engine._merge_incoming_support_data(db, incoming)
+    db.commit()
+    assert db.query(AuditLog).filter(AuditLog.id == "support-audit-1").count() == 1
+    decided = dict(incoming, tickets=[dict(incoming["tickets"][0], status="approved",
+                                         decided_by="ADMIN A", decided_at="2026-12-28T11:00:00")])
+    sync_engine._merge_incoming_support_data(db, decided)
+    db.commit()
+    assert db.query(ApprovalTicket).filter(ApprovalTicket.id == "support-ticket-1").first().status == "approved"
+    db.query(RouteData).filter(RouteData.route_name == "SUPPORTTODA").delete()
+    db.query(ApprovalTicket).filter(ApprovalTicket.id == "support-ticket-1").delete()
+    db.query(AuditLog).filter(AuditLog.id == "support-audit-1").delete()
+    if saved is not None:
+        cur = db.query(SystemSettings).first()
+        cur.committee_chair, cur.enable_esignature = saved
+    db.commit()
+    db.close()

@@ -886,3 +886,57 @@ def test_login_hint_survives_corrupt_hash():
     r = client.get("/login/hint", params={"username": "CORRUPT CLERK"})
     assert r.status_code == 200
     assert r.json()["outcome"] == "unverifiable-hash"
+
+
+def test_settings_save_requires_admin():
+    pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+    admin = {"Authorization": f"Bearer {get_auth_token()}"}
+    db = TestingSessionLocal()
+    if not db.query(User).filter(User.username == "SETTINGS CLERK").first():
+        db.add(User(first_name="SETTINGS", last_name="CLERK", username="SETTINGS CLERK",
+                    password_hash=pwd_context.hash("clerkpass123"), role="Clerk"))
+        db.commit()
+    db.close()
+    tok = client.post("/token", json={"username": "SETTINGS CLERK", "password": "clerkpass123"}).json()["access_token"]
+    clerk = {"Authorization": f"Bearer {tok}"}
+    original = client.get("/settings", headers=admin).json()["committee_chair"]
+    res = client.put("/settings", headers=clerk, json={"committee_chair": "SHOULD NOT SAVE"})
+    assert res.status_code == 403, res.text
+    assert client.get("/settings", headers=admin).json()["committee_chair"] == original
+    res = client.put("/settings", headers=admin, json={"committee_chair": "HON. MARIA SANTOS"})
+    assert res.status_code == 200, res.text
+    assert client.get("/settings", headers=admin).json()["committee_chair"] == "HON. MARIA SANTOS"
+    client.put("/settings", headers=admin, json={"committee_chair": original})
+
+
+def test_recovery_lockout_persists_across_restart():
+    import main as main_module
+    pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+    db = TestingSessionLocal()
+    db.add(User(first_name="RECOVERY", last_name="LOCK", username="RECOVERY LOCK",
+                password_hash=pwd_context.hash("recover123"), role="Clerk",
+                security_q1="Q1", security_q2="Q2", security_q3="Q3",
+                security_a1_hash=pwd_context.hash("a1"),
+                security_a2_hash=pwd_context.hash("a2"),
+                security_a3_hash=pwd_context.hash("a3")))
+    db.commit()
+    db.close()
+    payload = {"username": "RECOVERY LOCK", "a1": "wrong", "a2": "wrong", "a3": "wrong",
+               "new_password": "newpass12345"}
+    res = None
+    for _ in range(main_module.RECOVERY_MAX_ATTEMPTS):
+        res = client.post("/recovery/reset", json=payload)
+    assert res.status_code == 429, res.text
+    # Simulate a backend restart: the RAM counters are gone, the DB row is not.
+    with main_module._recovery_lock:
+        main_module._recovery_attempts.clear()
+    res = client.post("/recovery/reset", json=payload)
+    assert res.status_code == 429, res.text
+    assert "Too many recovery attempts" in res.json()["detail"]
+    db = TestingSessionLocal()
+    db.execute(_sql_text("DELETE FROM login_lockouts WHERE username = :u"), {"u": "RECOVERY:RECOVERY LOCK"})
+    db.query(User).filter(User.username == "RECOVERY LOCK").delete()
+    db.commit()
+    db.close()
+    with main_module._recovery_lock:
+        main_module._recovery_attempts.clear()

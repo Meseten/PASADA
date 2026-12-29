@@ -208,18 +208,7 @@ def automated_background_tasks():
                 # Before, a refused backup still deleted the old ones, so a
                 # failed night could leave zero backups.
                 if backup_written:
-                    try:
-                        cutoff = (now - timedelta(days=30)).strftime('%Y-%m-%d')
-                        for old_name in os.listdir(backup_dir):
-                            day = old_name[len("PASADA_Backup_"):][:10] if old_name.startswith("PASADA_Backup_") else ""
-                            if len(day) == 10 and day < cutoff:
-                                try:
-                                    os.remove(os.path.join(backup_dir, old_name))
-                                    force_log(f"Backup retention: removed old backup {old_name}")
-                                except OSError:
-                                    pass
-                    except Exception as prune_err:
-                        force_log(f"Backup retention sweep failed: {prune_err}")
+                    _prune_old_backups(backup_dir, now)
                 
                 # The day is marked done by _nightly_backup_and_track only when
                 # a file was actually written, so a refused backup retries as
@@ -2786,7 +2775,12 @@ def admin_set_user_active(payload: UserSetActive, current_user: User = Depends(g
 
 @app.get("/settings")
 def get_settings(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    return init_settings(db)
+    sys_settings = init_settings(db)
+    # Explicit fields: returning the ORM object directly serialized to an
+    # empty object, so the Settings screen never got the saved chair name.
+    return {"id": sys_settings.id, "committee_chair": sys_settings.committee_chair,
+            "enable_esignature": bool(sys_settings.enable_esignature),
+            "updated_at": sys_settings.updated_at}
 
 @app.put("/settings")
 def update_settings(settings: SettingsUpdate, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -3220,6 +3214,10 @@ def _verify_pull_signature(ts: str, nonce: str, signature: str,
         _seen_pull_nonces[nonce] = current + PULL_MAX_AGE_SECONDS
     return True
 
+# The audit table grows for the life of the office; a pull carries only the
+# newest rows since the watermark so the payload stays bounded.
+SYNC_AUDIT_LOG_LIMIT = 2000
+
 @app.get("/api/sync/pull")
 def sync_pull(since: str, request: Request, db: Session = Depends(get_db)):
     # SIGNED PULL: the caller proves it holds the cluster secret by signing
@@ -3277,9 +3275,13 @@ def sync_pull(since: str, request: Request, db: Session = Depends(get_db)):
     # tickets and recent audit history. Before, only records and accounts
     # synced, so a second computer could not see tickets or settings changes.
     templates = []
+    since_ts = target_time.timestamp()
     for tpl_name in ("template.docx", "dashboard_template.docx"):
         tpl_path = os.path.join(BASE_DIR, tpl_name)
-        if os.path.isfile(tpl_path):
+        # An unchanged template is ~330 KB of base64 on every pull. Send it
+        # only when the peer's watermark predates the file (upload since its
+        # last pull, or a brand-new computer doing its first pull).
+        if os.path.isfile(tpl_path) and os.path.getmtime(tpl_path) > since_ts:
             try:
                 with open(tpl_path, "rb") as tf:
                     raw = tf.read()
@@ -3297,7 +3299,10 @@ def sync_pull(since: str, request: Request, db: Session = Depends(get_db)):
         "settings": _rows(SystemSettings, db.query(SystemSettings).all()),
         "route_data": _rows(RouteData, db.query(RouteData).all()),
         "tickets": _rows(ApprovalTicket, db.query(ApprovalTicket).all()),
-        "audit_logs": _rows(AuditLog, db.query(AuditLog).filter(AuditLog.timestamp >= target_time).all()),
+        "audit_logs": _rows(AuditLog, db.query(AuditLog)
+                            .filter(AuditLog.timestamp >= target_time)
+                            .order_by(AuditLog.timestamp.desc())
+                            .limit(SYNC_AUDIT_LOG_LIMIT).all()),
         "templates": templates,
         "server_max_updated_at": peer_max.isoformat() if peer_max else None,
         "record_count": db.query(FranchiseRecord).count(),
@@ -4396,6 +4401,26 @@ def _snapshot_db_bytes(db_path: str) -> bytes:
 
 
 _backup_refusal_notice_day = ""
+
+
+def _prune_old_backups(backup_dir: str, now: datetime) -> None:
+    """Remove daily archives older than the retention window.
+
+    The caller runs this only after a new archive was really written, so a
+    refused night can never prune older backups down to zero.
+    """
+    try:
+        cutoff = (now - timedelta(days=BACKUP_RETENTION_DAYS)).strftime('%Y-%m-%d')
+        for old_name in os.listdir(backup_dir):
+            day = old_name[len("PASADA_Backup_"):][:10] if old_name.startswith("PASADA_Backup_") else ""
+            if len(day) == 10 and day < cutoff:
+                try:
+                    os.remove(os.path.join(backup_dir, old_name))
+                    force_log(f"Backup retention: removed old backup {old_name}")
+                except OSError:
+                    pass
+    except Exception as prune_err:
+        force_log(f"Backup retention sweep failed: {prune_err}")
 
 
 def _nightly_backup_and_track(db_path: str, backup_dir: str, day: str,

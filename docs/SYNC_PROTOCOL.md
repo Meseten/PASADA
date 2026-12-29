@@ -159,11 +159,13 @@ so a missing key changes nothing.
   Same rule: the newer `updated_at` wins.
 - **`tickets`** — approval tickets. A missing ticket is inserted. A local
   pending ticket becomes approved or rejected when the peer sends the decision.
-- **`audit_logs`** — audit rows newer than the pull's `since` time. A row is
-  added only when its id is not present.
+- **`audit_logs`** — the newest audit rows newer than the pull's `since` time,
+  at most 2,000 per pull. A row is added only when its id is not present.
 - **`templates`** — `template.docx` and `dashboard_template.docx` as base64
-  with their file modification time. The file is written only when the peer's
-  copy is newer than the local one.
+  with their file modification time. The sender includes a template only when
+  its modification time is newer than the pull's `since` time, so an unchanged
+  template is not repeated on every cycle. The file is written only when the
+  peer's copy is newer than the local one.
 
 ## Merge semantics
 

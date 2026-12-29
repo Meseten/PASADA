@@ -98,3 +98,39 @@ def test_backup_retention_keeps_30_days_and_prunes_older(tmp_path):
     assert removed == ["PASADA_Backup_2026-05-01.zip"]
     assert kept == ["PASADA_Backup_2026-08-29.zip", "PASADA_Backup_2026-09-01.zip",
                     "PASADA_Backup_2026-09-27.zip", "last_backup.txt"]
+
+
+def test_prune_old_backups_removes_only_old_archives(tmp_path):
+    import main
+    backup_dir = tmp_path / "backups"
+    backup_dir.mkdir()
+    old = backup_dir / "PASADA_Backup_2026-01-01.zip"
+    recent = backup_dir / "PASADA_Backup_2026-12-27.zip"
+    other = backup_dir / "notes.txt"
+    for f in (old, recent, other):
+        f.write_text("x")
+    main._prune_old_backups(str(backup_dir), datetime(2026, 12, 28, 17, 0))
+    assert not old.exists()
+    assert recent.exists() and other.exists()
+
+
+def test_refused_night_backup_leaves_old_archives_and_writes_nothing(tmp_path, monkeypatch):
+    import sqlite3
+    import main
+    import backup_crypto
+    db_path = tmp_path / "pasada_production.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("CREATE TABLE t (x INTEGER)")
+    conn.commit()
+    conn.close()
+    backup_dir = tmp_path / "backups"
+    backup_dir.mkdir()
+    old = backup_dir / "PASADA_Backup_2026-01-01.zip"
+    old.write_text("old")
+    (backup_dir / ("PASADA_Backup_2026-12-01" + backup_crypto.EXTENSION)).write_bytes(b"encrypted")
+    key_path = tmp_path / "backup_passphrase.key"
+    key_path.write_text("{not valid json")
+    monkeypatch.setattr(main, "BACKUP_PASSPHRASE_PATH", str(key_path))
+    assert main._write_daily_archive(str(db_path), str(backup_dir), "2026-12-28") is None
+    assert old.exists()
+    assert not (backup_dir / "PASADA_Backup_2026-12-28.zip").exists()

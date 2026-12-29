@@ -100,6 +100,9 @@ jobs:
         working-directory: backend
         run: pip install -r requirements-dev.txt
 
+      - name: Doc counts match the tree
+        run: node frontend/scripts/check-doc-counts.mjs
+
       # GitHub runners are shared and slower than the office PCs. The two
       # wall-clock tests keep their strict local limits (300ms write, 500ms
       # stats) and get a documented allowance here, so runner noise cannot fail

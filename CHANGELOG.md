@@ -20,6 +20,9 @@ notes to `## v<version>` for the GitHub Release and leaves a fresh empty
 - Sync now carries settings, route facts, approval tickets, audit history and
   uploaded templates to the other computers. User accounts renamed on one
   computer keep their identity on the others.
+- Admin Console > Administrative now has a Duplicate records panel. It lists
+  live rows that share a route and base SBN, previews which rows would be
+  retired, and retires the extras after confirmation.
 
 ### Changed
 
@@ -40,9 +43,15 @@ notes to `## v<version>` for the GitHub Release and leaves a fresh empty
   settings year list covers 2000 through next year.
 - Dates and years on the screens use Philippine time instead of the browser
   clock.
+- A sync pull sends uploaded templates only when the file changed since the
+  peer's watermark, and sends at most the newest 2,000 audit rows. An
+  unchanged template no longer adds about 330 KB to every pull.
+- The release gate checks the counts in `CURRENT_STATE.md` against the tree.
 
 ### Fixed
 
+- `GET /settings` now returns the saved committee chair and e-signature flag.
+  It used to return an empty object, so the Settings screen opened blank.
 - Fix Records no longer erases valid renewals dated January 1 of the current
   year, and it leaves duplicate rows for review instead of deleting them.
 - A nightly backup that cannot be written no longer prunes older backups, so a

@@ -176,6 +176,129 @@ function DeletedRecordsPanel({ notify }: { notify: (message: string, type?: "suc
   );
 }
 
+interface DuplicateGroup { route: string; sbn: string; count: number; ids: string[]; names: string[]; }
+
+// DUPLICATE REVIEW: sync and imports fuse by SBN, but an old registry can
+// still hold two live rows for the same route and base SBN. This panel shows
+// those groups, previews what would be retired, and retires the extras (the
+// retired rows become tombstones and travel to the other computers over sync).
+function DuplicatesPanel({ notify }: { notify: (message: string, type?: "success" | "error") => void }) {
+  const [items, setItems] = useState<DuplicateGroup[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState<"preview" | "remove" | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetchWithAuth(`${API_URL}/admin/duplicates`);
+      if (res.ok) {
+        const data = await res.json();
+        setItems(data.items || []);
+        setTotal(data.count || 0);
+      } else {
+        const err = await res.json().catch(() => ({}));
+        notify(err.detail || "Could not check for duplicate records.", "error");
+      }
+    } catch {
+      notify("Network error while checking for duplicates.", "error");
+    } finally {
+      setLoading(false);
+      setLoaded(true);
+    }
+  }, [notify]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchWithAuth(`${API_URL}/admin/duplicates`).then(async res => {
+      if (!res.ok) return;
+      const data = await res.json();
+      if (cancelled) return;
+      setItems(data.items || []);
+      setTotal(data.count || 0);
+    }).catch(() => {}).finally(() => { if (!cancelled) setLoaded(true); });
+    return () => { cancelled = true; };
+  }, []);
+
+  const dedupe = async (dryRun: boolean) => {
+    if (!dryRun) {
+      const ok = await confirmDialog({
+        mode: "confirm",
+        destructive: true,
+        title: "Remove duplicate records?",
+        message: "One row per route and SBN is kept (newest renewal year, then latest edit). The extra rows become deleted records and the removal syncs to the other computers.",
+        confirmLabel: "Remove duplicates",
+      });
+      if (!ok) return;
+    }
+    setBusy(dryRun ? "preview" : "remove");
+    try {
+      const res = await fetchWithAuth(`${API_URL}/admin/dedupe?dry_run=${dryRun ? "true" : "false"}`, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify(data.detail || "Could not clean up duplicate records.", "error");
+        return;
+      }
+      if (dryRun) {
+        notify(data.would_retire > 0
+          ? `Preview: ${data.would_retire} duplicate row(s) would be retired across ${data.groups} group(s). Nothing was changed.`
+          : "No duplicate rows need removal.", "success");
+      } else {
+        notify(`Retired ${data.would_retire} duplicate row(s) across ${data.groups} group(s).`, "success");
+        await load();
+      }
+    } catch {
+      notify("Network error while cleaning up duplicates.", "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="bg-card border border-border rounded-2xl p-6 md:p-8 shadow-sm space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h3 className="text-base font-bold flex items-center gap-2"><Database className="text-blue-600" size={18} /> Duplicate records</h3>
+          <p className="text-xs text-muted-foreground font-medium mt-0.5">
+            Same route and base SBN appearing on more than one live row.
+            {loaded ? ` ${total} group(s) found.` : " Checking…"}
+          </p>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button variant="outline" size="sm" className="font-bold" onClick={() => load()} disabled={loading}>
+            {loading ? <Loader2 size={14} className="mr-1 animate-spin" /> : <RefreshCw size={14} className="mr-1" />}
+            Check
+          </Button>
+          <Button variant="outline" size="sm" className="font-bold" onClick={() => dedupe(true)} disabled={busy !== null || total === 0}>
+            {busy === "preview" ? <Loader2 size={14} className="mr-1 animate-spin" /> : null}
+            Preview removal
+          </Button>
+          <Button variant="outline" size="sm" className="font-bold" onClick={() => dedupe(false)} disabled={busy !== null || total === 0}>
+            {busy === "remove" ? <Loader2 size={14} className="mr-1 animate-spin" /> : null}
+            Remove duplicates
+          </Button>
+        </div>
+      </div>
+      {loaded && items.length === 0 && (
+        <p className="text-sm font-medium text-muted-foreground">No duplicate live records found.</p>
+      )}
+      {items.length > 0 && (
+        <ul className="space-y-2 max-h-96 overflow-y-auto">
+          {items.map(group => (
+            <li key={`${group.route}-${group.sbn}`} className="bg-background border border-border rounded-xl px-4 py-3">
+              <p className="text-sm font-bold font-mono">{group.sbn} · {group.route}</p>
+              <p className="text-xs font-medium text-muted-foreground">
+                {group.count} live rows: {group.names.join(", ")}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export default function AdminConsole() {
   const router = useRouter();
   const [adminNeeded, setAdminNeeded] = useState(false);
@@ -743,6 +866,7 @@ export default function AdminConsole() {
       {activeTab === "administrative" && (
         <div className="space-y-6" id="admin-panel-administrative" role="tabpanel" aria-labelledby="admin-tab-administrative">
           <DeletedRecordsPanel notify={showToast} />
+          <DuplicatesPanel notify={showToast} />
           <OfficeAccounts notify={showToast} />
 
           <div className="bg-card border border-border rounded-2xl p-6 md:p-8 shadow-sm space-y-5">

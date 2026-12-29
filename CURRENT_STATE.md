@@ -6,10 +6,12 @@ values can be re-measured.
 | Item | Value | How measured |
 |---|---|---|
 | Application version | 0.82.29 | `frontend/src-tauri/tauri.conf.json` |
-| Backend tests | 260 collected, 254 test functions, 25 files | `venv/bin/python -m pytest --collect-only -q` |
+| Backend tests | 267 collected, 261 test functions, 25 files | `venv/bin/python -m pytest --collect-only -q` |
+| Backend production code | 9,714 lines across 8 modules (`main.py` 6,309 lines) | `wc -l` on the production modules |
 | Browser tests | 15 chromium tests in 4 spec files, all passed on December 28, 2026 | `npx playwright test --project=chromium` |
 | Security check | 52 live checks against an isolated backend, all passed on December 20, 2026 | `PASADA_PENTEST_BASE=http://127.0.0.1:43999 venv/bin/python tests/live_security_pentest.py` |
 | Frontend tests | 57, in 13 files | `npx vitest run` |
+| Doc counts | checked by script | `node frontend/scripts/check-doc-counts.mjs` |
 | Frontend typecheck | clean | `npx tsc --noEmit` |
 | Lint | clean | `npx eslint src` |
 | Manual | 43 pages, 15 figures, 17 tables | `pdfinfo PASADA_Software_Manual_Guide.pdf` |

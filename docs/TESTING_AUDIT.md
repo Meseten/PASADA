@@ -2,9 +2,9 @@
 
 *Note: the GitHub Actions release workflow was restored on December 20, 2026,
 now with release notes taken from `CHANGELOG.md`; see `RELEASE.md`. Rows below
-that name `release.yml` are kept as historical records. Current suite: 260
-collected tests, 254 test functions, in 25 files; the December 28, 2026 run
-passed 260 of 260.*
+that name `release.yml` are kept as historical records. Current suite: 267
+collected tests, 261 test functions, in 25 files; the December 28, 2026 run
+passed 267 of 267.*
 
 **Date executed:** November 21, 2026
 **Environment:** Linux development machine; backend Python 3.12 in `pasada/backend/venv`,
@@ -110,7 +110,7 @@ isolated `PASADA_DATA_DIR` that `tests/conftest.py` sets.
 
 | Command | Result |
 |---|---|
-| `PASADA_PERF_WRITE_LIMIT_MS=1000 PASADA_PERF_STATS_LIMIT_MS=2000 venv/bin/python -m pytest -q` | **260 passed** of 260, 5 warnings, exit 0 |
+| `PASADA_PERF_WRITE_LIMIT_MS=1000 PASADA_PERF_STATS_LIMIT_MS=2000 venv/bin/python -m pytest -q` | **267 passed** of 267, exit 0 |
 | `npx eslint src` | exit 0 |
 | `npx tsc --noEmit` | exit 0 |
 | `npx vitest run` | **57 passed** in 13 files, exit 0 |
@@ -118,10 +118,37 @@ isolated `PASADA_DATA_DIR` that `tests/conftest.py` sets.
 | `npx playwright test --project=chromium` | **15 passed**, exit 0 |
 | `node frontend/scripts/check-versions.mjs` | exit 0, four fields at 0.82.29 |
 | `node frontend/scripts/cut-changelog.mjs --check` | exit 0, `Unreleased` has notes |
+| `node frontend/scripts/check-doc-counts.mjs` | exit 0, CURRENT_STATE.md matches the tree |
+| `venv/bin/python tests/live_security_pentest.py` | **52/52 passed** against a throwaway loopback instance |
 
-The Playwright WebKit project did not run on this host. Its WebKit browser
-closes before it opens a page here, so the WebKit gate remains the GitHub
-runner's job, as recorded in section 1D.
+The follow-up pass added seven backend tests to existing files. They cover
+the Admin gate on `PUT /settings` plus the saved fields on `GET /settings`,
+recovery lockout surviving a simulated restart, full restore tombstoning local
+rows missing from the backup, renamed-account sync matching `previous_username`,
+support-data sync (settings, route facts, tickets, audit rows), backup
+retention removing only old archives, and a refused nightly backup leaving old
+archives in place. Admin Console > Administrative also gained the Duplicate
+records panel backed by `GET /admin/duplicates` and `POST /admin/dedupe`.
+That panel was typechecked, linted and built; it was not clicked through on
+screen on this host.
+
+Stress check on the same day: an isolated backend on a throwaway data folder
+answered 300 concurrent creates and 300 concurrent reads from 12 worker
+threads with 0 errors. Create latency was p50 477 ms, p95 837 ms; read latency
+was p50 321 ms, p95 532 ms. The 300 created rows were all present at the end.
+When 12 workers created records without an explicit SBN, the auto-SBN rule
+rejected colliding suggestions with HTTP 400 (no duplicate rows were written);
+retry or an explicit SBN succeeds.
+
+Sync payload measurement on the same day: 1,000 records, 3,000 audit rows and
+both Word templates produced a 1,539,751-byte pull (capped at 2,000 audit
+rows). A later pull with the watermark past the templates and audit rows was
+172 bytes, because unchanged templates are no longer sent.
+
+The Playwright WebKit project did not run on this host. The WebKit browser
+closes before it opens a page here. Under `xvfb-run` it starts but the first
+flow hangs in its setup hook until the 60-second timeout. The WebKit gate
+remains the GitHub runner's job, as recorded in section 1D.
 
 ---
 
@@ -203,9 +230,9 @@ clicks when it appeared late. Both are test-harness corrections, not product cha
 
 ---
 
-## 2. Backend inventory (25 files; 260 collected tests, 254 test functions)
+## 2. Backend inventory (25 files; 267 collected tests, 261 test functions)
 
-The current tree has 25 files and 254 test functions (260 collected). In
+The current tree has 25 files and 261 test functions (267 collected). In
 December the new file was `test_inactive_export.py` (6 tests). The table
 below still names the files that existed at the November baseline.
 
@@ -319,7 +346,7 @@ exit 0. Nothing was suppressed and no rule was disabled:
 ```bash
 cd pasada/backend
 source venv/bin/activate
-PASADA_DATA_DIR=/tmp/pasada_test pytest -q            # 260 tests, ~9 minutes
+PASADA_DATA_DIR=/tmp/pasada_test pytest -q            # 267 tests, ~9 minutes
 
 cd ../frontend
 export PATH="$HOME/.nvm/versions/node/v22.23.4/bin:$PATH"

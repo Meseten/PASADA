@@ -12,9 +12,9 @@ is in `CURRENT_STATE.md`.
 |---|---|
 | Application version | 0.82.29 |
 | HTTP endpoints | 89 (41 GET, 35 POST, 10 PUT, 3 DELETE) |
-| Backend tests | 254 test functions (260 collected), in 25 files |
+| Backend tests | 261 test functions (267 collected), in 25 files |
 | Frontend tests | 57, in 13 files |
-| `main.py` | 6,284 lines |
+| `main.py` | 6,309 lines |
 
 The endpoint figure was reported as 82 in an earlier draft of this review, then as 81.
 The 82 came from a grep that also matched the `@app.middleware("http")` decorator; the
@@ -400,7 +400,7 @@ A live penetration test ran against an isolated loopback instance, not the offic
 
 The final harness passes 52 of 52 checks. Every high finding in the table is fixed. No critical finding was confirmed. The project is not ISO/IEC 25010 certified and does not claim to be. `docs/CERTIFICATION_READINESS.md` lists the external evidence still required: Windows UAT, independent penetration testing, Authenticode signing, a customer-signed requirements baseline, and an accredited certification audit.
 
-The backend suite now contains 260 collected tests in 25 files. The December 12, 2026 run passed 257 of 257 with the longer wall-clock limits for slower machines (1000 ms write, 2000 ms stats). On December 20, 2026 the suite passed 260 of 260, including the uploaded-template, Balsahan history-repair, and import-address tests. The local limits stay strict at 300 ms and 500 ms. The crash log cap is pinned by `test_crash_log.py`.
+The backend suite now contains 267 collected tests in 25 files. The December 12, 2026 run passed 257 of 257 with the longer wall-clock limits for slower machines (1000 ms write, 2000 ms stats). On December 20, 2026 the suite passed 260 of 260, including the uploaded-template, Balsahan history-repair, and import-address tests. On December 28, 2026 the suite passed 267 of 267 after seven new tests covered the Settings Admin gate, recovery lockout persistence, full-restore missing-row removal, renamed-account sync, support-data merge, and backup retention. The local limits stay strict at 300 ms and 500 ms. The crash log cap is pinned by `test_crash_log.py`.
 
 Known limitation, not fixed by design: deleted records stay in the `franchise_records` table with `is_deleted` set, and no retention rule purges them. They are hidden from every list and export, but the table grows with every delete. A purge needs an office policy decision (how long a delete must stay recoverable), so it is left to that decision rather than guessed. The 404 on an export with no matching row is also deliberate: the Export button is disabled at zero rows, and the message names the filters to change. An empty workbook would look like a successful report of zero operators.
 
