@@ -14,6 +14,14 @@ notes to `## v<version>` for the GitHub Release and leaves a fresh empty
 
 ### New
 
+### Changed
+
+### Fixed
+
+## v0.82.30
+
+### New
+
 - The dashboard, lists and exports now use one status rule for every record:
   ACTIVE, FLAGGED, REVOKED or VACANT. Future issue dates stop being counted as
   active.
