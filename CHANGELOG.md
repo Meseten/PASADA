@@ -16,6 +16,14 @@ notes to `## v<version>` for the GitHub Release and leaves a fresh empty
 
 ### Changed
 
+### Fixed
+
+## v0.82.32
+
+### New
+
+### Changed
+
 - Windows installers are signed with the office Authenticode certificate when
   the `WINDOWS_CERTIFICATE_PFX_BASE64` and `WINDOWS_CERTIFICATE_PASSWORD`
   secrets are configured. The release job now selects the signing certificate
